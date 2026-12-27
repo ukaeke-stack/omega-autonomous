@@ -63,6 +63,7 @@ def test_independent_verifier_marks_structurally_valid_result_verified(
     assert event is not None
     assert event.event_type == "task.verified"
     assert event.actor == "verifier:qa-agent"
+    assert event.details["verification_id"] == str(record.id)
 
 
 def test_worker_cannot_verify_its_own_result(session: Session) -> None:
