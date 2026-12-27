@@ -7,7 +7,7 @@ must not be represented as proof that external claims are true.
 """
 
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -153,6 +153,7 @@ def verify_task_result(
     )
 
     record = VerificationRecord(
+        id=uuid4(),
         task_id=task.id,
         verifier_id=verifier_id,
         passed=passed,
