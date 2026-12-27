@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine
@@ -42,12 +43,7 @@ def test_claim_rejects_naive_timestamps(session: Session) -> None:
 
 
 def test_failure_rejects_invalid_error_fields(session: Session) -> None:
-    from uuid import uuid4
-
-    from omega_autonomous.task_queue import TaskQueueError
-
-    # The lease lookup is intentionally not reached: malformed diagnostic data
-    # must be rejected before attempting to mutate a task.
+    # Malformed diagnostic data must be rejected before task lookup or mutation.
     with pytest.raises(ValueError, match="error_code"):
         fail_task(
             session,
