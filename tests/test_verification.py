@@ -132,3 +132,11 @@ def test_only_completed_tasks_can_be_verified(session: Session) -> None:
 def test_missing_task_cannot_be_verified(session: Session) -> None:
     with pytest.raises(VerificationError, match="does not exist"):
         verify_task_result(session, uuid4(), "qa-agent")
+
+
+
+def test_task_without_worker_attribution_cannot_be_verified(session: Session) -> None:
+    task = add_completed_task(session, completed_by=None)
+
+    with pytest.raises(VerificationError, match="no worker attribution"):
+        verify_task_result(session, task.id, "qa-agent")
