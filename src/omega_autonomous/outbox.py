@@ -116,6 +116,43 @@ def claim_outbox_events(
     return list(ready)
 
 
+def renew_outbox_lease(
+    session: Session,
+    event_id: UUID,
+    dispatcher_id: str,
+    *,
+    lease_seconds: int = 60,
+    now: datetime | None = None,
+) -> OutboxEventRecord:
+    _validate_dispatcher(dispatcher_id)
+    if not 1 <= lease_seconds <= 3600:
+        raise ValueError("lease_seconds must be between 1 and 3600")
+    current = _now(now)
+    event = session.scalar(
+        select(OutboxEventRecord)
+        .where(
+            OutboxEventRecord.id == event_id,
+            OutboxEventRecord.status == "leased",
+            OutboxEventRecord.lease_owner == dispatcher_id,
+            OutboxEventRecord.lease_expires_at > current,
+        )
+        .with_for_update()
+    )
+    if event is None:
+        raise OutboxError("Outbox lease is missing, expired, or owned by another dispatcher")
+    event.lease_expires_at = current + timedelta(seconds=lease_seconds)
+    event.updated_at = current
+    _audit(
+        session,
+        "outbox.lease_renewed",
+        dispatcher_id,
+        event,
+        {"lease_expires_at": event.lease_expires_at.isoformat()},
+    )
+    session.flush()
+    return event
+
+
 def mark_outbox_published(
     session: Session,
     event_id: UUID,
