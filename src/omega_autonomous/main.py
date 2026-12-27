@@ -1,14 +1,29 @@
+from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from omega_autonomous.auth import require_api_key
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
-from omega_autonomous.domain import ObjectiveCreate, ObjectiveRead, ObjectiveStatus
-from omega_autonomous.models import AuditEventRecord, ObjectiveRecord
+from omega_autonomous.domain import (
+    ObjectiveCreate,
+    ObjectiveRead,
+    ObjectiveStatus,
+    TaskCreate,
+    TaskRead,
+)
+from omega_autonomous.models import (
+    AuditEventRecord,
+    ObjectiveRecord,
+    OutboxEventRecord,
+    TaskRecord,
+)
+from omega_autonomous.task_state import TaskStatus
 from omega_autonomous.policy import evaluate_action
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
@@ -75,3 +90,137 @@ def policy_evaluate(
 ) -> dict[str, str]:
     decision = evaluate_action(action, spending_enabled=settings.spending_enabled)
     return {"action": action, "decision": decision.value}
+
+
+
+@app.post(
+    "/v1/tasks",
+    response_model=TaskRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["tasks"],
+    dependencies=[Depends(require_api_key)],
+)
+def create_task(
+    payload: TaskCreate,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)
+    ] = None,
+) -> TaskRecord:
+    """Persist a task and its dispatch event atomically."""
+    if payload.deadline_at is not None:
+        if payload.deadline_at.tzinfo is None or payload.deadline_at.utcoffset() is None:
+            raise HTTPException(status_code=422, detail="deadline_at must include a timezone")
+        if payload.deadline_at <= datetime.now(UTC):
+            raise HTTPException(status_code=422, detail="deadline_at must be in the future")
+
+    if idempotency_key:
+        existing = db.scalar(
+            select(TaskRecord).where(TaskRecord.idempotency_key == idempotency_key)
+        )
+        if existing is not None:
+            response.status_code = status.HTTP_200_OK
+            return existing
+
+    task = TaskRecord(
+        task_type=payload.task_type,
+        payload=payload.payload,
+        created_by="api-service",
+        idempotency_key=idempotency_key,
+        max_attempts=payload.max_attempts,
+        deadline_at=payload.deadline_at,
+        status=TaskStatus.ACCEPTED.value,
+    )
+    db.add(task)
+    db.flush()
+    db.add(
+        OutboxEventRecord(
+            event_key=f"task.accepted:{task.id}",
+            event_type="task.accepted",
+            aggregate_type="task",
+            aggregate_id=str(task.id),
+            payload={"task_id": str(task.id), "task_type": task.task_type},
+            status="pending",
+        )
+    )
+    db.add(
+        AuditEventRecord(
+            event_type="task.accepted",
+            actor="api-service",
+            resource_type="task",
+            resource_id=str(task.id),
+            details={"task_type": task.task_type, "max_attempts": task.max_attempts},
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if idempotency_key:
+            existing = db.scalar(
+                select(TaskRecord).where(TaskRecord.idempotency_key == idempotency_key)
+            )
+            if existing is not None:
+                response.status_code = status.HTTP_200_OK
+                return existing
+        raise
+    db.refresh(task)
+    return task
+
+
+@app.get(
+    "/v1/tasks/{task_id}",
+    response_model=TaskRead,
+    tags=["tasks"],
+    dependencies=[Depends(require_api_key)],
+)
+def get_task(task_id: UUID, db: Annotated[Session, Depends(get_db)]) -> TaskRecord:
+    task = db.get(TaskRecord, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+@app.post(
+    "/v1/tasks/{task_id}/cancel",
+    response_model=TaskRead,
+    tags=["tasks"],
+    dependencies=[Depends(require_api_key)],
+)
+def cancel_task(
+    task_id: UUID,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> TaskRecord:
+    task = db.scalar(select(TaskRecord).where(TaskRecord.id == task_id).with_for_update())
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.status == TaskStatus.ACCEPTED.value:
+        task.status = TaskStatus.CANCELLED.value
+        task.cancellation_requested_at = datetime.now(UTC)
+        event_type = "task.cancelled"
+    elif task.status == TaskStatus.EXECUTING.value:
+        if task.cancellation_requested_at is None:
+            task.cancellation_requested_at = datetime.now(UTC)
+        event_type = "task.cancellation_requested"
+        response.status_code = status.HTTP_202_ACCEPTED
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Task cannot be cancelled from state '{task.status}'",
+        )
+
+    task.updated_at = datetime.now(UTC)
+    db.add(
+        AuditEventRecord(
+            event_type=event_type,
+            actor="api-service",
+            resource_type="task",
+            resource_id=str(task.id),
+            details={"status": task.status},
+        )
+    )
+    db.commit()
+    db.refresh(task)
+    return task
