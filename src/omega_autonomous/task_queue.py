@@ -29,6 +29,11 @@ def _validate_worker(worker_id: str) -> None:
         raise ValueError("worker_id must contain 1-200 non-whitespace-padded characters")
 
 
+def _validate_lease_generation(lease_generation: int) -> None:
+    if isinstance(lease_generation, bool) or not isinstance(lease_generation, int) or lease_generation < 1:
+        raise ValueError("lease_generation must be a positive integer")
+
+
 def _record_event(
     session: Session,
     event_type: str,
@@ -152,6 +157,7 @@ def claim_tasks(
     for task in ready:
         task.status = TaskStatus.EXECUTING.value
         task.attempt_count += 1
+        task.lease_generation += 1
         task.lease_owner = worker_id
         task.lease_expires_at = lease_expiry
         task.updated_at = current
@@ -160,7 +166,7 @@ def claim_tasks(
             "task.claimed",
             f"worker:{worker_id}",
             task,
-            {"lease_expires_at": lease_expiry.isoformat()},
+            {"lease_expires_at": lease_expiry.isoformat(), "lease_generation": task.lease_generation},
         )
     session.flush()
     return list(ready)
@@ -171,10 +177,12 @@ def renew_lease(
     task_id: UUID,
     worker_id: str,
     *,
+    lease_generation: int,
     lease_seconds: int = 60,
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     if not 1 <= lease_seconds <= 3600:
         raise ValueError("lease_seconds must be between 1 and 3600")
     current = _now(now)
@@ -184,6 +192,7 @@ def renew_lease(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -209,9 +218,11 @@ def complete_task(
     worker_id: str,
     result: dict,
     *,
+    lease_generation: int,
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     current = _now(now)
     task = session.scalar(
         select(TaskRecord)
@@ -219,6 +230,7 @@ def complete_task(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -255,10 +267,12 @@ def acknowledge_task_cancellation(
     task_id: UUID,
     worker_id: str,
     *,
+    lease_generation: int,
     now: datetime | None = None,
 ) -> TaskRecord:
     """Confirm cooperative cancellation for a currently leased task."""
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     current = _now(now)
     task = session.scalar(
         select(TaskRecord)
@@ -266,6 +280,7 @@ def acknowledge_task_cancellation(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
             TaskRecord.cancellation_requested_at.is_not(None),
         )
@@ -289,6 +304,7 @@ def fail_task(
     task_id: UUID,
     worker_id: str,
     *,
+    lease_generation: int,
     error_code: str,
     error_message: str,
     base_backoff_seconds: int = 5,
@@ -297,6 +313,7 @@ def fail_task(
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     if not error_code or len(error_code) > 100:
         raise ValueError("error_code must contain 1-100 characters")
     if not error_message or len(error_message) > 4000:
@@ -310,6 +327,7 @@ def fail_task(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
         )
         .with_for_update()
