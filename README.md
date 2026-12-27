@@ -31,3 +31,21 @@ The database migration must be applied before objective endpoints are used. The 
 - [Autonomy and Evolution Engine](docs/AUTONOMY_AND_EVOLUTION.md)
 - [Security baseline](docs/SECURITY.md)
 
+
+## Durable task execution
+
+The Phase 1 task foundation persists task payloads, idempotency keys, attempt
+limits, deadlines, worker leases and lifecycle state in PostgreSQL. The task
+queue service supports concurrent PostgreSQL claiming with row locks and
+`SKIP LOCKED`, lease renewal, expired-lease recovery, bounded exponential
+backoff, and completion/failure recording.
+
+Queue operations deliberately do not commit: the worker owns the transaction,
+so task changes and append-only audit events can be committed atomically. A
+worker-reported completion is recorded as `completed`; only a separate
+independent verifier may later mark it `verified`.
+
+The current queue service is an execution primitive, not yet a production worker
+runtime. The transactional outbox, authenticated task API, worker process,
+independent verification service and PostgreSQL concurrency integration tests
+remain on the roadmap.
