@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from omega_autonomous.models import TaskRecord
+from omega_autonomous.models import AuditEventRecord, TaskRecord
 from omega_autonomous.task_state import TaskStatus
 
 
@@ -27,6 +27,28 @@ def _now(value: datetime | None) -> datetime:
 def _validate_worker(worker_id: str) -> None:
     if not worker_id or len(worker_id) > 200 or worker_id.strip() != worker_id:
         raise ValueError("worker_id must contain 1-200 non-whitespace-padded characters")
+
+
+def _record_event(
+    session: Session,
+    event_type: str,
+    actor: str,
+    task: TaskRecord,
+    details: dict | None = None,
+) -> None:
+    session.add(
+        AuditEventRecord(
+            event_type=event_type,
+            actor=actor,
+            resource_type="task",
+            resource_id=str(task.id),
+            details={
+                "status": task.status,
+                "attempt_count": task.attempt_count,
+                **(details or {}),
+            },
+        )
+    )
 
 
 def _deadline_passed(session: Session, task_id: UUID, now: datetime) -> bool:
@@ -85,6 +107,13 @@ def claim_tasks(
         task.lease_owner = None
         task.lease_expires_at = None
         task.updated_at = current
+        _record_event(
+            session,
+            "task.lease_expired",
+            "task-queue",
+            task,
+            {"recovery_action": task.status},
+        )
 
     session.execute(
         update(TaskRecord)
@@ -121,6 +150,13 @@ def claim_tasks(
         task.lease_owner = worker_id
         task.lease_expires_at = lease_expiry
         task.updated_at = current
+        _record_event(
+            session,
+            "task.claimed",
+            f"worker:{worker_id}",
+            task,
+            {"lease_expires_at": lease_expiry.isoformat()},
+        )
     session.flush()
     return list(ready)
 
@@ -151,6 +187,13 @@ def renew_lease(
         raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
     task.lease_expires_at = current + timedelta(seconds=lease_seconds)
     task.updated_at = current
+    _record_event(
+        session,
+        "task.lease_renewed",
+        f"worker:{worker_id}",
+        task,
+        {"lease_expires_at": task.lease_expires_at.isoformat()},
+    )
     session.flush()
     return task
 
@@ -189,6 +232,12 @@ def complete_task(
     task.lease_owner = None
     task.lease_expires_at = None
     task.updated_at = current
+    _record_event(
+        session,
+        "task.completed" if task.status == TaskStatus.COMPLETED.value else "task.deadline_exceeded",
+        f"worker:{worker_id}",
+        task,
+    )
     session.flush()
     return task
 
@@ -243,5 +292,12 @@ def fail_task(
     task.lease_owner = None
     task.lease_expires_at = None
     task.updated_at = current
+    _record_event(
+        session,
+        "task.retry_scheduled" if retry_allowed else "task.failed",
+        f"worker:{worker_id}",
+        task,
+        {"error_code": error_code, "available_at": task.available_at.isoformat() if retry_allowed else None},
+    )
     session.flush()
     return task
