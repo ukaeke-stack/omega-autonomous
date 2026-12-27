@@ -110,7 +110,6 @@ def test_postgres_verification_records_reject_update_and_delete(postgres_engine)
         session.add(record)
         session.commit()
         record_id = record.id
-        task_id = task.id
 
     with Session(postgres_engine) as session:
         with pytest.raises(DBAPIError):
@@ -127,7 +126,3 @@ def test_postgres_verification_records_reject_update_and_delete(postgres_engine)
                 delete(VerificationRecord).where(VerificationRecord.id == record_id)
             )
         session.rollback()
-
-    with Session(postgres_engine) as session:
-        session.execute(delete(TaskRecord).where(TaskRecord.id == task_id))
-        session.commit()
