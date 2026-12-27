@@ -196,3 +196,21 @@ def test_task_can_be_retrieved_and_cancelled_before_execution(client: TestClient
 
     repeated = client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH)
     assert repeated.status_code == 409
+
+
+
+def test_idempotency_key_cannot_be_reused_for_different_task(client: TestClient) -> None:
+    headers = {**AUTH, "Idempotency-Key": "research-docs-002"}
+    first = client.post(
+        "/v1/tasks",
+        headers=headers,
+        json={"task_type": "research", "payload": {"query": "first query"}},
+    )
+    conflicting = client.post(
+        "/v1/tasks",
+        headers=headers,
+        json={"task_type": "research", "payload": {"query": "different query"}},
+    )
+
+    assert first.status_code == 201
+    assert conflicting.status_code == 409
