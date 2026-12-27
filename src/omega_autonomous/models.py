@@ -11,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -144,6 +145,7 @@ class ActionRecord(Base):
 
     __tablename__ = "actions"
     __table_args__ = (
+        UniqueConstraint("task_id", "action_key", name="uq_actions_task_action_key"),
         CheckConstraint(
             "status IN ('prepared', 'executing', 'completed', 'failed', 'unknown')",
             name="ck_actions_status",
