@@ -10,7 +10,7 @@ The existing CI workflow runs the Ruff linter, applies Alembic migrations agains
 
 The Security workflow adds three independent checks:
 
-- **pip-audit** checks a frozen list of resolved third-party Python dependencies against published vulnerability advisories. Editable local application code is excluded from the dependency list; the workflow still audits the application's installed third-party dependencies.
+- **pip-audit** checks a frozen list of resolved third-party Python dependencies against published vulnerability advisories. Editable local application code is excluded from the dependency list; both runtime and optional development dependencies are installed and their resolved third-party packages are audited.
 - **Bandit** performs Python source security analysis over `src/`. Findings need triage; do not suppress rules merely to obtain a green build.
 - **GitHub CodeQL** performs semantic static analysis and uploads supported findings to repository code scanning.
 
