@@ -56,7 +56,7 @@ def test_claim_leases_event_and_increments_delivery_attempt(session: Session) ->
 
 def test_only_current_dispatcher_can_acknowledge(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    event = add_event()
+    event = add_event(session)
     claim_outbox_events(session, "dispatcher-a", now=now)
 
     with pytest.raises(OutboxError, match="owned by another dispatcher"):
@@ -74,7 +74,7 @@ def test_only_current_dispatcher_can_acknowledge(session: Session) -> None:
 
 def test_delivery_failure_uses_bounded_exponential_backoff(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    event = add_event()
+    event = add_event(session)
     claim_outbox_events(session, "dispatcher-a", now=now)
 
     failed = fail_outbox_event(
@@ -95,7 +95,7 @@ def test_delivery_failure_uses_bounded_exponential_backoff(session: Session) -> 
 
 def test_expired_delivery_lease_is_recovered(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    event = add_event()
+    event = add_event(session)
     claim_outbox_events(session, "dispatcher-a", now=now, lease_seconds=5)
 
     reclaimed = claim_outbox_events(
@@ -110,7 +110,7 @@ def test_expired_delivery_lease_is_recovered(session: Session) -> None:
 
 def test_exhausted_delivery_attempts_become_terminal_failed(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    event = add_event(max_attempts=1)
+    event = add_event(session, max_attempts=1)
     claim_outbox_events(session, "dispatcher-a", now=now)
 
     failed = fail_outbox_event(
@@ -122,7 +122,7 @@ def test_exhausted_delivery_attempts_become_terminal_failed(session: Session) ->
 
 def test_outbox_lifecycle_is_audited(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    event = add_event()
+    event = add_event(session)
     claim_outbox_events(session, "dispatcher-a", now=now)
     mark_outbox_published(session, event.id, "dispatcher-a", now=now + timedelta(seconds=1))
 
@@ -135,7 +135,7 @@ def test_outbox_lifecycle_is_audited(session: Session) -> None:
 
 def test_dispatcher_can_renew_its_own_active_lease(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    event = add_event()
+    event = add_event(session)
     claim_outbox_events(session, "dispatcher-a", now=now, lease_seconds=10)
 
     renewed = renew_outbox_lease(
