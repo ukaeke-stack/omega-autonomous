@@ -39,3 +39,10 @@ bandit -r src -ll -ii
 - Keep GitHub Actions permissions least-privileged. Do not expose write-capable secrets to untrusted pull-request code.
 - Treat dependency and static-analysis findings as actionable until reviewed and documented.
 - Production observability, backup/restore verification, browser E2E tests, and model/agent evaluation require separate implementation and environment-specific configuration.
+
+
+## Required checks
+
+Pull requests must pass the repository's required CI and Security status checks
+on the current pull-request merge commit. Do not bypass branch protection when
+checks are pending or missing, even if a previous run on the branch head passed.
