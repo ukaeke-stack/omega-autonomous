@@ -141,3 +141,29 @@ def test_task_without_worker_attribution_cannot_be_verified(session: Session) ->
 
     with pytest.raises(VerificationError, match="no worker attribution"):
         verify_task_result(session, task.id, "qa-agent")
+
+
+
+def test_evidence_rejects_naive_timestamps_and_non_http_urls(session: Session) -> None:
+    task = add_completed_task(
+        session,
+        payload={"requires_evidence": True},
+        result={
+            "summary": "Research complete.",
+            "evidence": [
+                {
+                    "source": "Untrusted source",
+                    "observed_at": "2026-12-27 12:00:00",
+                    "url": "javascript:alert(1)",
+                }
+            ],
+        },
+    )
+
+    record = verify_task_result(session, task.id, "qa-agent")
+
+    assert record.passed is False
+    evidence_check = next(
+        item for item in record.checks if item["name"] == "evidence_structure"
+    )
+    assert evidence_check["passed"] is False
