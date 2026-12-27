@@ -209,3 +209,24 @@ def test_expired_lease_does_not_retry_a_cancelled_task(session: Session) -> None
     assert task.status == "cancelled"
     assert task.lease_owner is None
     assert task.lease_expires_at is None
+
+
+
+def test_non_retryable_failure_is_terminal_before_attempt_limit(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    task = add_task(session, max_attempts=5)
+    claim_tasks(session, "worker-a", now=now)
+
+    failed = fail_task(
+        session,
+        task.id,
+        "worker-a",
+        error_code="handler_not_registered",
+        error_message="No approved handler is registered",
+        retryable=False,
+        now=now + timedelta(seconds=1),
+    )
+
+    assert failed.status == "failed"
+    assert failed.attempt_count == 1
+    assert claim_tasks(session, "worker-b", now=now + timedelta(days=1)) == []

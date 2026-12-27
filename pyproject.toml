@@ -18,6 +18,9 @@ dependencies = [
   "psycopg[binary]>=3.2,<4.0",
 ]
 
+[project.scripts]
+omega-worker = "omega_autonomous.worker:main"
+
 [project.optional-dependencies]
 dev = [
   "pytest>=9.0.3,<10.0",
