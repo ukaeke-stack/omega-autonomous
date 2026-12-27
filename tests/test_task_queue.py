@@ -59,12 +59,12 @@ def test_lease_can_only_be_renewed_by_current_owner(session: Session) -> None:
     claim_tasks(session, "worker-a", now=now)
 
     renewed = renew_lease(
-        session, task.id, "worker-a", now=now + timedelta(seconds=10), lease_seconds=120
+        session, task.id, "worker-a", lease_generation=task.lease_generation, now=now + timedelta(seconds=10), lease_seconds=120
     )
     assert renewed.lease_expires_at == now + timedelta(seconds=130)
 
     with pytest.raises(TaskQueueError, match="owned by another worker"):
-        renew_lease(session, task.id, "worker-b", now=now + timedelta(seconds=11))
+        renew_lease(session, task.id, "worker-b", lease_generation=task.lease_generation, now=now + timedelta(seconds=11))
 
 
 def test_completion_releases_lease_and_sets_completed_not_verified(session: Session) -> None:
@@ -73,7 +73,7 @@ def test_completion_releases_lease_and_sets_completed_not_verified(session: Sess
     claim_tasks(session, "worker-a", now=now)
 
     completed = complete_task(
-        session, task.id, "worker-a", {"summary": "done"}, now=now + timedelta(seconds=5)
+        session, task.id, "worker-a", {"summary": "done"}, lease_generation=task.lease_generation, now=now + timedelta(seconds=5)
     )
 
     assert completed.status == "completed"
@@ -108,6 +108,7 @@ def test_failure_uses_bounded_exponential_backoff(session: Session) -> None:
         session,
         task.id,
         "worker-a",
+        lease_generation=task.lease_generation,
         error_code="provider_timeout",
         error_message="Provider did not respond",
         base_backoff_seconds=7,
@@ -131,6 +132,7 @@ def test_exhausted_attempts_become_terminal_failed(session: Session) -> None:
         session,
         task.id,
         "worker-a",
+        lease_generation=task.lease_generation,
         error_code="fatal",
         error_message="No retry possible",
         now=now + timedelta(seconds=1),
@@ -156,7 +158,7 @@ def test_worker_cannot_complete_after_lease_expiry(session: Session) -> None:
 
     with pytest.raises(TaskQueueError, match="missing, expired"):
         complete_task(
-            session, task.id, "worker-a", {"summary": "late"}, now=now + timedelta(seconds=6)
+            session, task.id, "worker-a", {"summary": "late"}, lease_generation=task.lease_generation, now=now + timedelta(seconds=6)
         )
 
 
@@ -165,7 +167,7 @@ def test_task_transitions_are_audited_in_the_same_transaction(session: Session) 
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
     task = add_task(session)
     claim_tasks(session, "worker-a", now=now)
-    complete_task(session, task.id, "worker-a", {"summary": "done"}, now=now)
+    complete_task(session, task.id, "worker-a", {"summary": "done"}, lease_generation=task.lease_generation, now=now)
 
     events = session.scalars(
         select(AuditEventRecord)
@@ -187,11 +189,12 @@ def test_worker_acknowledges_cooperative_cancellation(session: Session) -> None:
     with pytest.raises(TaskQueueError, match="cancellation was requested"):
         complete_task(
             session, task.id, "worker-a", {"summary": "must not complete"},
+            lease_generation=task.lease_generation,
             now=now + timedelta(seconds=2),
         )
 
     cancelled = acknowledge_task_cancellation(
-        session, task.id, "worker-a", now=now + timedelta(seconds=3)
+        session, task.id, "worker-a", lease_generation=task.lease_generation, now=now + timedelta(seconds=3)
     )
     assert cancelled.status == "cancelled"
     assert cancelled.lease_owner is None
@@ -221,6 +224,7 @@ def test_non_retryable_failure_is_terminal_before_attempt_limit(session: Session
         session,
         task.id,
         "worker-a",
+        lease_generation=task.lease_generation,
         error_code="handler_not_registered",
         error_message="No approved handler is registered",
         retryable=False,
@@ -230,3 +234,20 @@ def test_non_retryable_failure_is_terminal_before_attempt_limit(session: Session
     assert failed.status == "failed"
     assert failed.attempt_count == 1
     assert claim_tasks(session, "worker-b", now=now + timedelta(days=1)) == []
+
+
+def test_stale_lease_generation_cannot_mutate_reclaimed_task(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    task = add_task(session)
+    claim_tasks(session, "worker-a", now=now, lease_seconds=5)
+    stale_generation = task.lease_generation
+    reclaimed = claim_tasks(session, "worker-a", now=now + timedelta(seconds=6), lease_seconds=30)
+    assert [item.id for item in reclaimed] == [task.id]
+    assert task.lease_generation == stale_generation + 1
+    with pytest.raises(TaskQueueError, match="missing, expired"):
+        renew_lease(session, task.id, "worker-a", lease_generation=stale_generation, now=now + timedelta(seconds=7))
+    with pytest.raises(TaskQueueError, match="missing, expired"):
+        complete_task(session, task.id, "worker-a", {"summary": "stale"}, lease_generation=stale_generation, now=now + timedelta(seconds=7))
+    completed = complete_task(session, task.id, "worker-a", {"summary": "current"}, lease_generation=task.lease_generation, now=now + timedelta(seconds=7))
+    assert completed.status == "completed"
+    assert completed.result == {"summary": "current"}
