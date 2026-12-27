@@ -71,6 +71,15 @@ def test_protected_endpoint_rejects_wrong_api_key(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+def test_protected_endpoint_fails_closed_without_configured_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "api_key", None)
+    response = client.get("/v1/objectives", headers=AUTH)
+    assert response.status_code == 503
+
+
 def test_objective_validation_rejects_short_description(client: TestClient) -> None:
     response = client.post(
         "/v1/objectives",
