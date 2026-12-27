@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
 from omega_autonomous.main import app
-from omega_autonomous.models import AuditEventRecord, Base
+from omega_autonomous.models import AuditEventRecord, Base, OutboxEventRecord, TaskRecord
 from omega_autonomous.policy import PolicyDecision, evaluate_action
 
 
@@ -136,3 +136,63 @@ def test_prohibited_action_is_denied() -> None:
 
 def test_spending_is_disabled_by_default() -> None:
     assert evaluate_action("spending.purchase") is PolicyDecision.DENY
+
+
+
+def test_task_submission_is_idempotent_and_creates_outbox_atomically(
+    client: TestClient,
+) -> None:
+    payload = {"task_type": "research", "payload": {"query": "official API docs"}}
+    first = client.post(
+        "/v1/tasks", headers={**AUTH, "Idempotency-Key": "research-docs-001"}, json=payload
+    )
+    duplicate = client.post(
+        "/v1/tasks", headers={**AUTH, "Idempotency-Key": "research-docs-001"}, json=payload
+    )
+
+    assert first.status_code == 201
+    assert duplicate.status_code == 200
+    assert first.json()["id"] == duplicate.json()["id"]
+    assert first.json()["status"] == "accepted"
+
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
+    try:
+        task = db.get(TaskRecord, first.json()["id"])
+        outbox = db.scalars(
+            select(OutboxEventRecord).where(
+                OutboxEventRecord.aggregate_id == first.json()["id"]
+            )
+        ).all()
+        audit = db.scalars(
+            select(AuditEventRecord).where(
+                AuditEventRecord.resource_id == first.json()["id"]
+            )
+        ).all()
+        assert task is not None
+        assert len(outbox) == 1
+        assert outbox[0].event_key == f"task.accepted:{task.id}"
+        assert {item.event_type for item in audit} == {"task.accepted"}
+    finally:
+        db_generator.close()
+
+
+def test_task_can_be_retrieved_and_cancelled_before_execution(client: TestClient) -> None:
+    created = client.post(
+        "/v1/tasks",
+        headers=AUTH,
+        json={"task_type": "research", "payload": {"query": "cancel me"}},
+    )
+    assert created.status_code == 201
+    task_id = created.json()["id"]
+
+    retrieved = client.get(f"/v1/tasks/{task_id}", headers=AUTH)
+    assert retrieved.status_code == 200
+    assert retrieved.json()["status"] == "accepted"
+
+    cancelled = client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+    repeated = client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH)
+    assert repeated.status_code == 409
