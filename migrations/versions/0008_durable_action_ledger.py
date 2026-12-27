@@ -17,6 +17,7 @@ def upgrade() -> None:
         sa.Column("action_key", sa.String(length=200), nullable=False),
         sa.Column("provider", sa.String(length=100), nullable=False),
         sa.Column("payload_hash", sa.String(length=64), nullable=False),
+        sa.Column("payload", sa.JSON(), nullable=False),
         sa.Column("provider_idempotency_key", sa.String(length=250), nullable=True),
         sa.Column("status", sa.String(length=24), nullable=False, server_default="prepared"),
         sa.Column("lease_owner", sa.String(length=200), nullable=True),
