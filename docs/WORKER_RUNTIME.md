@@ -9,6 +9,7 @@ in its local `TaskHandlerRegistry`. It supports:
 - Configurable worker identity, concurrency, poll interval and lease duration.
 - A heartbeat thread that renews leases while a handler is active.
 - Recovery when a lease expires, with bounded attempts and queue backoff.
+- Monotonically increasing lease-generation fencing on every claim; queue mutations require the generation captured by the claiming worker.
 - Cooperative cancellation through `TaskContext`.
 - Cooperative deadline notification through `TaskContext.raise_if_cancelled()`.
 - Terminal handling for unknown task types and non-retryable failures.
@@ -39,7 +40,8 @@ A later worker may execute the task again. Therefore:
 - Do not register non-idempotent external side effects yet.
 - Every future side-effecting handler must use provider-supported idempotency
   keys or a durable action ledger/outbox before it is enabled.
-- Lease ownership alone is not a fencing token for external systems.
+- Lease-generation fencing prevents stale workers from renewing or changing task state after a later claim, even if the same worker ID is reused.
+- This database fence does not fence external services. Every future side-effecting handler must also use provider-supported idempotency keys or a durable action ledger/outbox; lease fencing alone cannot prevent duplicate remote operations.
 - A worker must not assume that a handler's first execution is its only execution.
 
 ## Deadline and cancellation limits
@@ -62,7 +64,7 @@ control or database access publicly.
 Before enabling real agents or external actions, implement and test:
 
 1. Authenticated worker identities and least-privilege permissions.
-2. Lease generation/fencing and durable action idempotency.
+2. Provider-level idempotency or a durable action ledger/outbox for every external side effect; lease-generation fencing only protects task-state mutations.
 3. Outbox dispatcher and delivery acknowledgement/recovery.
 4. Per-task resource limits, execution timeout policy and bounded shutdown.
 5. Independent factual verification and task-type-specific validators.
