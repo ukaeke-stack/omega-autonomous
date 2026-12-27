@@ -8,6 +8,7 @@ from omega_autonomous.action_ledger import (
     ActionLedgerError,
     begin_action,
     complete_action,
+    fail_action,
     payload_digest,
     prepare_action,
     recover_uncertain_actions,
@@ -77,6 +78,24 @@ def test_action_lifecycle_requires_current_task_lease(session: Session):
     )
     assert completed.status == "completed"
     assert completed.outcome == {"provider_id": "remote-123"}
+    with pytest.raises(ActionLedgerError, match="Only a prepared action"):
+        begin_action(session, action.id, "worker-a", 3, now=now)
+
+
+
+def test_definitive_provider_failure_is_recorded_and_not_replayed(session: Session):
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    task = leased_task(session, now)
+    action = prepare_action(session, task.id, "send", "mail-provider", {"to": "ops@example.test"})
+    begin_action(session, action.id, "worker-a", 3, now=now)
+
+    failed = fail_action(
+        session, action.id, "worker-a", 3, "provider_rejected", now=now
+    )
+
+    assert failed.status == "failed"
+    assert failed.error_code == "provider_rejected"
+    assert failed.lease_owner is None
     with pytest.raises(ActionLedgerError, match="Only a prepared action"):
         begin_action(session, action.id, "worker-a", 3, now=now)
 
