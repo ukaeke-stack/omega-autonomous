@@ -40,10 +40,13 @@ def create_objective(
     db.add(
         AuditEventRecord(
             event_type="objective.created",
-            actor=payload.requested_by,
+            actor="api-service",
             resource_type="objective",
             resource_id=str(objective.id),
-            details={"status": ObjectiveStatus.QUEUED.value},
+            details={
+                "status": ObjectiveStatus.QUEUED.value,
+                "requested_by": payload.requested_by,
+            },
         )
     )
     db.commit()
