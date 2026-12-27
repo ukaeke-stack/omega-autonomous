@@ -24,7 +24,7 @@ def add_completed_task(
     *,
     result: dict | None = None,
     payload: dict | None = None,
-    completed_by: str = "worker-a",
+    completed_by: str | None = "worker-a",
     status: str = "completed",
 ) -> TaskRecord:
     task = TaskRecord(
