@@ -7,6 +7,7 @@ must not be represented as proof that external claims are true.
 """
 
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -30,6 +31,23 @@ def _now(value: datetime | None) -> datetime:
 def _validate_verifier(verifier_id: str) -> None:
     if not verifier_id or len(verifier_id) > 200 or verifier_id.strip() != verifier_id:
         raise ValueError("verifier_id must contain 1-200 non-whitespace-padded characters")
+
+
+def _valid_timestamp(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _valid_http_url(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    parsed = urlsplit(value)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
 def _result_checks(task: TaskRecord) -> list[dict[str, object]]:
@@ -95,10 +113,8 @@ def _result_checks(task: TaskRecord) -> list[dict[str, object]]:
                 isinstance(item, dict)
                 and isinstance(item.get("source"), str)
                 and bool(item["source"].strip())
-                and isinstance(item.get("observed_at"), str)
-                and bool(item["observed_at"].strip())
-                and isinstance(item.get("url"), str)
-                and bool(item["url"].strip())
+                and _valid_timestamp(item.get("observed_at"))
+                and _valid_http_url(item.get("url"))
                 for item in evidence
             )
         )
