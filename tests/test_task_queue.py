@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from omega_autonomous.models import AuditEventRecord, Base, TaskRecord
 from omega_autonomous.task_queue import (
     TaskQueueError,
-    claim_tasks,
     acknowledge_task_cancellation,
+    claim_tasks,
     complete_task,
     fail_task,
     renew_lease,
