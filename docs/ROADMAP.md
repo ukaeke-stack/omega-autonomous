@@ -2,7 +2,7 @@
 
 The phases are sequential at the capability level; implementation may batch independent work where dependencies permit. OMEGA AUTONOMOUS is autonomous by default for routine authorised work. Human approval is reserved for narrow, material-risk boundaries rather than ordinary operational decisions.
 
-1. **Core infrastructure:** API, authentication foundation, database schema and migrations, model-provider interface, durable task persistence, idempotent dispatch, leases, retries, deadlines, cancellation, dead-letter handling and cloud packaging.
+1. **Core infrastructure:** API, authentication foundation, database schema and migrations, model-provider interface, durable task persistence, idempotent task API, transactional outbox, leases, retries, deadlines, cancellation, dead-letter handling and cloud packaging.
 2. **Autonomous intelligence:** master orchestrator, agent registry, specialised agents, planning, delegation, coordination, persistent memory and independent result verification.
 3. **Application connectors:** OAuth lifecycle, social, messaging, email, productivity and business integrations.
 4. **Autonomous execution:** browser sessions, DOM-first interaction with visual fallback, action verification, schedules, retries and recovery.
@@ -25,7 +25,8 @@ See [Autonomy and Evolution](AUTONOMY_AND_EVOLUTION.md) for the full architectur
 
 ## Engineering gates
 
-- No production multi-worker deployment until durable task persistence, idempotency and recovery are implemented and tested.
+- No production multi-worker deployment until durable task persistence, idempotency, transactional outbox delivery and recovery are implemented and tested.
+- Outbox delivery is at-least-once; every consumer must deduplicate using the immutable event key before triggering side effects.
 - No external side-effecting action without an authenticated principal, policy decision, idempotency strategy and audit record.
 - No spend-enabled capability until explicit limits and approval controls are implemented and tested.
 - Browser automation must stop and escalate on authentication challenges or access controls; it must not bypass them.
