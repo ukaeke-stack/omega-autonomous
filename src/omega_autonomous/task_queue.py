@@ -221,6 +221,8 @@ def complete_task(
     )
     if task is None:
         raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
+    if task.cancellation_requested_at is not None:
+        raise TaskQueueError("Task cancellation was requested; acknowledge cancellation instead")
     if _deadline_passed(session, task.id, current):
         task.status = TaskStatus.FAILED.value
         task.error_code = "deadline_exceeded"
@@ -239,6 +241,40 @@ def complete_task(
         f"worker:{worker_id}",
         task,
     )
+    session.flush()
+    return task
+
+
+def acknowledge_task_cancellation(
+    session: Session,
+    task_id: UUID,
+    worker_id: str,
+    *,
+    now: datetime | None = None,
+) -> TaskRecord:
+    """Confirm cooperative cancellation for a currently leased task."""
+    _validate_worker(worker_id)
+    current = _now(now)
+    task = session.scalar(
+        select(TaskRecord)
+        .where(
+            TaskRecord.id == task_id,
+            TaskRecord.status == TaskStatus.EXECUTING.value,
+            TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_expires_at > current,
+            TaskRecord.cancellation_requested_at.is_not(None),
+        )
+        .with_for_update()
+    )
+    if task is None:
+        raise TaskQueueError(
+            "No active cancellation request exists for a task leased by this worker"
+        )
+    task.status = TaskStatus.CANCELLED.value
+    task.lease_owner = None
+    task.lease_expires_at = None
+    task.updated_at = current
+    _record_event(session, "task.cancelled", f"worker:{worker_id}", task)
     session.flush()
     return task
 
@@ -274,6 +310,15 @@ def fail_task(
     )
     if task is None:
         raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
+
+    if task.cancellation_requested_at is not None:
+        task.status = TaskStatus.CANCELLED.value
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.updated_at = current
+        _record_event(session, "task.cancelled", f"worker:{worker_id}", task)
+        session.flush()
+        return task
 
     retry_allowed = (
         task.attempt_count < task.max_attempts
