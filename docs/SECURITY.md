@@ -32,3 +32,22 @@ Audit events are written in the same transaction as the objective creation they 
 - Human escalation for CAPTCHA, MFA, login and other access challenges.
 
 The current API-key mechanism and action policy are not a complete production security system.
+
+
+## Task execution and verification
+
+Task submission persists the task, audit event and outbox dispatch event in one
+transaction. Outbox delivery is at-least-once; every consumer must deduplicate
+using the immutable event key before causing an external side effect.
+
+Task completion records the worker identifier. The internal verification service
+requires a different verifier identifier and stores named checks in
+verification_records. PostgreSQL migration 0006 rejects ordinary UPDATE and
+DELETE operations on verification records. As with audit events, privileged
+database owners can bypass or remove the trigger.
+
+The current verifier identity is not yet backed by distinct authenticated
+principals or RBAC. It must remain an internal service primitive until separate
+worker/verifier identities and least-privilege permissions are implemented.
+Its initial checks are structural; they do not independently establish factual
+accuracy or source authenticity.

@@ -234,6 +234,7 @@ def complete_task(
     else:
         task.status = TaskStatus.COMPLETED.value
         task.result = result
+        task.completed_by = worker_id
         task.error_code = None
         task.error_message = None
     task.lease_owner = None
