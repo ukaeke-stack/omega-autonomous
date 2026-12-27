@@ -70,3 +70,25 @@ Before enabling real agents or external actions, implement and test:
 5. Independent factual verification and task-type-specific validators.
 6. Integration tests for worker crashes, network partitions, duplicate
    delivery and concurrent external-action attempts.
+
+
+## External action ledger
+
+Side-effecting handlers must prepare an `ActionRecord` before calling an external
+provider. The ledger binds a task-local action key to a canonical payload hash,
+provider identity and optional provider idempotency key. Reusing the same
+(task, action key) with a different provider, payload or provider key is rejected.
+
+The action lifecycle is `prepared -> executing -> completed|failed`. Beginning
+and acknowledging an action require the worker's current task lease generation.
+A definitive provider rejection may be recorded as `failed`. If the task lease
+ends while an action is still executing, recovery changes it to `unknown`;
+unknown actions are deliberately not retried automatically because the remote
+operation may already have succeeded.
+
+A handler must pass the persisted provider idempotency key to a provider that
+documents support for it. The ledger alone cannot guarantee exactly-once remote
+effects, and a local timeout cannot prove that the provider did not complete the
+operation. Unknown outcomes require provider-side lookup or human reconciliation
+before any retry. The action ledger is a safety primitive, not permission to
+enable arbitrary side-effecting handlers.
