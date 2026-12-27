@@ -1,6 +1,6 @@
+import time
 from datetime import UTC, datetime, timedelta
 from threading import Thread
-import time
 
 import pytest
 from sqlalchemy import create_engine, select
