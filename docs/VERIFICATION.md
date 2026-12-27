@@ -16,7 +16,7 @@ The initial verifier checks:
 - The result does not report an error.
 - Optional task-declared required output keys are present.
 - If evidence is required or supplied, each evidence item contains a non-empty
-  source, observation timestamp and URL.
+  source, timezone-aware ISO 8601 observation timestamp and HTTP(S) URL.
 - The verifier identity differs from the worker identity recorded at completion.
 
 The task transition, verification record and audit event are written in the
