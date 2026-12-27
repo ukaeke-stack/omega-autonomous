@@ -85,6 +85,7 @@ def test_dispatcher_sanitizes_publisher_failures_and_retries(session_factory) ->
         max_backoff_seconds=20,
     )
 
+    started_at = datetime.now(UTC)
     assert dispatcher.run_once() == 1
 
     with session_factory() as session:
@@ -94,7 +95,11 @@ def test_dispatcher_sanitizes_publisher_failures_and_retries(session_factory) ->
         assert persisted.last_error == "Publisher raised RuntimeError"
         assert "sensitive credential" not in (persisted.last_error or "")
         assert persisted.lease_owner is None
-        assert persisted.available_at > datetime.now(UTC)
+        retry_at = persisted.available_at
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        assert started_at + timedelta(seconds=6) <= retry_at
+        assert retry_at <= started_at + timedelta(seconds=8)
 
 
 def test_dispatcher_rejects_invalid_runtime_limits(session_factory) -> None:
