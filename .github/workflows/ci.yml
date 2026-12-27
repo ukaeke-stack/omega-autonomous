@@ -41,5 +41,13 @@ jobs:
         run: ruff check .
       - name: Apply migrations to PostgreSQL
         run: alembic upgrade head
-      - name: Test
-        run: pytest
+      - name: Test with coverage
+        run: pytest --cov=omega_autonomous --cov-report=term-missing --cov-report=xml:coverage.xml
+      - name: Upload coverage report
+        if: always() && hashFiles('coverage.xml') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-coverage
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14
