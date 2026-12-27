@@ -28,7 +28,12 @@ def session_factory(tmp_path):
     engine.dispose()
 
 
-def add_task(session_factory, task_type: str = "test.echo") -> TaskRecord:
+def add_task(
+    session_factory,
+    task_type: str = "test.echo",
+    *,
+    deadline_at: datetime | None = None,
+) -> TaskRecord:
     with session_factory() as session:
         task = TaskRecord(
             task_type=task_type,
@@ -37,6 +42,7 @@ def add_task(session_factory, task_type: str = "test.echo") -> TaskRecord:
             created_by="worker-test",
             max_attempts=3,
             available_at=datetime.now(UTC) - timedelta(seconds=2),
+            deadline_at=deadline_at,
         )
         session.add(task)
         session.commit()
@@ -196,3 +202,27 @@ def test_worker_does_not_treat_handler_requested_cancel_as_success(session_facto
         assert persisted is not None
         assert persisted.status == "failed"
         assert persisted.error_code == "handler_cancelled"
+
+
+
+def test_worker_propagates_deadline_and_stops_cooperative_handler(session_factory) -> None:
+    task = add_task(
+        session_factory,
+        deadline_at=datetime.now(UTC) + timedelta(seconds=0.2),
+    )
+    registry = TaskHandlerRegistry()
+
+    def deadline_aware_handler(context: TaskContext) -> dict:
+        while True:
+            context.raise_if_cancelled()
+            time.sleep(0.01)
+
+    registry.register("test.echo", deadline_aware_handler)
+    runtime(session_factory, registry).run_once()
+
+    with session_factory() as session:
+        persisted = session.get(TaskRecord, task.id)
+        assert persisted is not None
+        assert persisted.status == "failed"
+        assert persisted.error_code == "task_deadline_exceeded"
+        assert persisted.lease_owner is None
