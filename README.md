@@ -12,7 +12,7 @@ Autonomy is governed by independent policy enforcement. Agents cannot change sec
 
 ## Current status
 
-Phase 1 foundation is under development. The current pull request adds PostgreSQL persistence, API-key authentication, durable task records, leased task execution primitives, a transactional outbox, idempotent task submission, cancellation, and PostgreSQL-backed CI. A production worker runtime, independent verification, the orchestrator and evolution engine remain subsequent implementation work. Do not treat the platform as production-ready until its database migrations, tests and security gates pass.
+Phase 1 infrastructure has been merged to `main`: PostgreSQL persistence, API-key authentication, durable task records, leased task execution primitives, a transactional outbox, idempotent task submission, cancellation and PostgreSQL-backed CI. Phase 2 is adding independent verification. A production worker runtime, central orchestrator and evolution engine remain subsequent implementation work. Do not treat the platform as production-ready until its database migrations, tests and security gates pass.
 
 ## Local development
 
@@ -30,6 +30,7 @@ The database migration must be applied before objective or task endpoints are us
 - [Delivery roadmap](docs/ROADMAP.md)
 - [Autonomy and Evolution Engine](docs/AUTONOMY_AND_EVOLUTION.md)
 - [Security baseline](docs/SECURITY.md)
+- [Independent verification contract](docs/VERIFICATION.md)
 
 
 ## Durable task execution
@@ -45,4 +46,4 @@ so task changes and append-only audit events can be committed atomically. A
 worker-reported completion is recorded as `completed`; only a separate
 independent verifier may later mark it `verified`.
 
-The current task API supports idempotent submission, status retrieval and cancellation. The outbox persists dispatch events atomically with task creation and provides leased claiming, retries and delivery acknowledgement. Outbox delivery is at-least-once: dispatch consumers must deduplicate using `event_key`. A worker runtime, external broker integration, independent verification service and PostgreSQL concurrency integration tests remain on the roadmap.
+The current task API supports idempotent submission, status retrieval and cancellation. The outbox persists dispatch events atomically with task creation and provides leased claiming, retries and delivery acknowledgement. Outbox delivery is at-least-once: dispatch consumers must deduplicate using `event_key`. A worker runtime, external broker integration, domain-specific factual validators and the production worker runtime remain on the roadmap.
