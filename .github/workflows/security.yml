@@ -28,8 +28,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e .
           python -m pip install "pip-audit>=2.7,<3"
-      - name: Audit installed dependencies
-        run: pip-audit --local --strict
+      - name: Audit installed third-party dependencies
+        run: pip-audit --local --strict --skip-editable
 
   static-security-analysis:
     name: Python static security analysis
