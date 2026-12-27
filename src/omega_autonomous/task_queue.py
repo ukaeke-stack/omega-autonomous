@@ -293,6 +293,7 @@ def fail_task(
     error_message: str,
     base_backoff_seconds: int = 5,
     max_backoff_seconds: int = 300,
+    retryable: bool = True,
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
@@ -326,7 +327,8 @@ def fail_task(
         return task
 
     retry_allowed = (
-        task.attempt_count < task.max_attempts
+        retryable
+        and task.attempt_count < task.max_attempts
         and not _deadline_passed(session, task.id, current)
     )
     task.error_code = error_code
