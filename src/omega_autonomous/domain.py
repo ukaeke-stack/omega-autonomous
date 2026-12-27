@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import StrEnum
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ObjectiveStatus(StrEnum):
@@ -14,9 +14,11 @@ class ObjectiveCreate(BaseModel):
     requested_by: str = Field(default="api", min_length=1, max_length=200)
 
 
-class Objective(BaseModel):
-    id: UUID = Field(default_factory=uuid4)
+class ObjectiveRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
     description: str
     requested_by: str
-    status: ObjectiveStatus = ObjectiveStatus.QUEUED
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    status: ObjectiveStatus
+    created_at: datetime
