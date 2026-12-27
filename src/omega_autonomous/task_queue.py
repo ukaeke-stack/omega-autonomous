@@ -91,7 +91,11 @@ def claim_tasks(
         .with_for_update(skip_locked=True)
     ).all()
     for task in expired:
-        if _deadline_passed(session, task.id, current):
+        if task.cancellation_requested_at is not None:
+            task.status = TaskStatus.CANCELLED.value
+            task.error_code = None
+            task.error_message = None
+        elif _deadline_passed(session, task.id, current):
             task.status = TaskStatus.FAILED.value
             task.error_code = "deadline_exceeded"
             task.error_message = "Task deadline elapsed while its worker lease expired"
