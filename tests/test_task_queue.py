@@ -8,6 +8,7 @@ from omega_autonomous.models import AuditEventRecord, Base, TaskRecord
 from omega_autonomous.task_queue import (
     TaskQueueError,
     claim_tasks,
+    acknowledge_task_cancellation,
     complete_task,
     fail_task,
     renew_lease,
@@ -173,3 +174,24 @@ def test_task_transitions_are_audited_in_the_same_transaction(session: Session) 
 
     assert {event.event_type for event in events} == {"task.claimed", "task.completed"}
     assert {event.actor for event in events} == {"worker:worker-a"}
+
+
+
+def test_worker_acknowledges_cooperative_cancellation(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    task = add_task(session)
+    claim_tasks(session, "worker-a", now=now)
+    task.cancellation_requested_at = now + timedelta(seconds=1)
+
+    with pytest.raises(TaskQueueError, match="cancellation was requested"):
+        complete_task(
+            session, task.id, "worker-a", {"summary": "must not complete"},
+            now=now + timedelta(seconds=2),
+        )
+
+    cancelled = acknowledge_task_cancellation(
+        session, task.id, "worker-a", now=now + timedelta(seconds=3)
+    )
+    assert cancelled.status == "cancelled"
+    assert cancelled.lease_owner is None
+    assert cancelled.lease_expires_at is None
