@@ -1,0 +1,39 @@
+# Engineering Tooling Baseline
+
+This document records the repository's automated engineering checks. A configured workflow is not evidence that a scan passed; inspect the corresponding GitHub Actions run for the exact commit.
+
+## Continuous integration
+
+The existing CI workflow runs the Ruff linter, applies Alembic migrations against a disposable PostgreSQL service, and executes the pytest suite. Keep database integration tests in CI; do not replace them with mocks when they cover transactional or concurrency guarantees.
+
+## Security automation
+
+The Security workflow adds three independent checks:
+
+- **pip-audit** checks the installed Python dependency environment against published vulnerability advisories. A clean result is limited to the resolved environment used by that run.
+- **Bandit** performs Python source security analysis over `src/`. Findings need triage; do not suppress rules merely to obtain a green build.
+- **GitHub CodeQL** performs semantic static analysis and uploads supported findings to repository code scanning.
+
+Dependabot checks Python dependencies and GitHub Actions updates weekly. Review update diffs and CI results before merging.
+
+## Local commands
+
+Run from the repository root in the project's Python 3.11+ environment:
+
+```bash
+python -m pip install -e .
+python -m pip install "ruff>=0.6,<1" "pytest>=8.3,<9" "pip-audit>=2.7,<3" "bandit>=1.8,<2"
+ruff check .
+pytest
+pip-audit --local --strict
+bandit -r src -ll -ii
+```
+
+## Limits and operating rules
+
+- These checks do not prove the application is secure or production-ready.
+- Scans run against repository code and dependency metadata; they do not authorize live penetration tests or tests against third-party systems.
+- Never put credentials in workflow files, fixtures, logs, or artifacts.
+- Keep GitHub Actions permissions least-privileged. Do not expose write-capable secrets to untrusted pull-request code.
+- Treat dependency and static-analysis findings as actionable until reviewed and documented.
+- Production observability, backup/restore verification, browser E2E tests, and model/agent evaluation require separate implementation and environment-specific configuration.
