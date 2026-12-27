@@ -66,6 +66,20 @@ def test_protected_endpoint_rejects_missing_api_key(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+def test_protected_endpoint_rejects_wrong_api_key(client: TestClient) -> None:
+    response = client.get("/v1/objectives", headers={"X-API-Key": "incorrect"})
+    assert response.status_code == 401
+
+
+def test_objective_validation_rejects_short_description(client: TestClient) -> None:
+    response = client.post(
+        "/v1/objectives",
+        headers=AUTH,
+        json={"description": "no"},
+    )
+    assert response.status_code == 422
+
+
 def test_allowlisted_read_only_action() -> None:
     assert evaluate_action("public_research.read") is PolicyDecision.ALLOW
 
