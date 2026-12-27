@@ -1,6 +1,6 @@
-# Worker runtime
+# Worker and outbox runtime
 
-## What is implemented
+## Task worker
 
 The `omega-worker` process polls the PostgreSQL task table, claims a bounded
 number of tasks under leases, and executes only handlers explicitly registered
@@ -27,11 +27,31 @@ test handler. It is not an AI agent, model integration, browser controller or
 production task capability. Application-specific handlers must be explicitly
 registered in code.
 
-## Delivery and execution semantics
+## Transactional outbox dispatcher
 
-The worker currently claims tasks directly from PostgreSQL. The transactional
-outbox is persisted with task creation, but an outbox-to-broker dispatcher and
-consumer acknowledgement integration are not yet implemented.
+Task creation writes its `task.accepted` event to the outbox in the same
+transaction as the task and audit record. `OutboxDispatcher` provides a
+transport-neutral delivery runtime:
+
+- Claims a bounded batch under database leases and commits before network I/O.
+- Passes immutable message snapshots to an explicitly configured
+  `EventPublisher` adapter.
+- Acknowledges successful publishes only while the dispatcher still owns a
+  live lease.
+- Records sanitised failures and applies bounded exponential retry backoff.
+- Supports a stop-event-controlled polling loop.
+
+An application supplies an `EventPublisher` implementation and runs
+`OutboxDispatcher` with a trusted database session factory. No broker,
+provider credentials, or external transport is bundled or enabled by default.
+
+Delivery is at-least-once. A publisher can accept an event while the
+dispatcher loses its lease or crashes before acknowledgement. Every publisher
+must deduplicate by the stable `event_key`; lease ownership is not an external
+fencing token. Do not enable non-idempotent external side effects until a
+provider-supported idempotency mechanism or durable action ledger is in place.
+
+## Execution semantics and limits
 
 Task execution is at-least-once in failure scenarios. A worker can perform an
 external operation and then lose its lease or crash before recording completion.
@@ -40,9 +60,12 @@ A later worker may execute the task again. Therefore:
 - Do not register non-idempotent external side effects yet.
 - Every future side-effecting handler must use provider-supported idempotency
   keys or a durable action ledger/outbox before it is enabled.
-- Lease-generation fencing prevents stale workers from renewing or changing task state after a later claim, even if the same worker ID is reused.
-- This database fence does not fence external services. Every future side-effecting handler must also use provider-supported idempotency keys or a durable action ledger/outbox; lease fencing alone cannot prevent duplicate remote operations.
-- A worker must not assume that a handler's first execution is its only execution.
+- Task lease-generation fencing prevents stale workers from renewing or
+  changing task state after a later claim, even if the same worker ID is reused.
+- This database fence does not fence external services. Provider-level
+  idempotency or reconciliation remains necessary for remote operations.
+- A worker must not assume that a handler's first execution is its only
+  execution.
 
 ## Deadline and cancellation limits
 
@@ -55,18 +78,19 @@ side effects.
 
 ## Security and deployment limits
 
-Worker IDs are currently caller-supplied service labels, not independently
-authenticated identities. The API still uses a shared API key and does not yet
-provide per-worker RBAC or database roles. The worker must run only in a trusted
-private environment with restricted database credentials. Do not expose worker
-control or database access publicly.
+Worker IDs and dispatcher IDs are currently caller-supplied service labels, not
+independently authenticated identities. The API still uses a shared API key and
+does not yet provide per-worker RBAC or database roles. Run workers and
+dispatchers only in a trusted private environment with restricted database
+credentials. Do not expose worker control or database access publicly.
 
 Before enabling real agents or external actions, implement and test:
 
 1. Authenticated worker identities and least-privilege permissions.
-2. Provider-level idempotency or a durable action ledger/outbox for every external side effect; lease-generation fencing only protects task-state mutations.
-3. Outbox dispatcher and delivery acknowledgement/recovery.
+2. Provider-level idempotency or a durable action ledger for every external side
+   effect; lease-generation fencing only protects database state.
+3. A concrete broker/provider adapter and consumer acknowledgement contract.
 4. Per-task resource limits, execution timeout policy and bounded shutdown.
 5. Independent factual verification and task-type-specific validators.
-6. Integration tests for worker crashes, network partitions, duplicate
-   delivery and concurrent external-action attempts.
+6. Integration tests for crashes, network partitions, duplicate delivery and
+   concurrent external-action attempts.
