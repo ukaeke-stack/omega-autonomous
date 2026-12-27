@@ -31,7 +31,12 @@ registered in code.
 
 The worker currently claims tasks directly from PostgreSQL. The transactional
 outbox is persisted with task creation, but an outbox-to-broker dispatcher and
-consumer acknowledgement integration are not yet implemented.
+consumer acknowledgement integration are not yet implemented. Outbox dispatcher
+leases also use monotonically increasing generations; renew, publish acknowledgement
+and failure recording must present the generation captured at claim time. This
+prevents a reclaimed event from being mutated by an earlier execution, including
+when a dispatcher reuses the same worker ID. Delivery remains at-least-once: the
+consumer must deduplicate using the stable `event_key`.
 
 Task execution is at-least-once in failure scenarios. A worker can perform an
 external operation and then lose its lease or crash before recording completion.
@@ -40,7 +45,7 @@ A later worker may execute the task again. Therefore:
 - Do not register non-idempotent external side effects yet.
 - Every future side-effecting handler must use provider-supported idempotency
   keys or a durable action ledger/outbox before it is enabled.
-- Lease-generation fencing prevents stale workers from renewing or changing task state after a later claim, even if the same worker ID is reused.
+- Task and outbox lease-generation fencing prevents stale workers or dispatchers from renewing or changing database state after a later claim, even if the same identity is reused.
 - This database fence does not fence external services. Every future side-effecting handler must also use provider-supported idempotency keys or a durable action ledger/outbox; lease fencing alone cannot prevent duplicate remote operations.
 - A worker must not assume that a handler's first execution is its only execution.
 
