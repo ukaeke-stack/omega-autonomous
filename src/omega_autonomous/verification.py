@@ -138,7 +138,9 @@ def verify_task_result(
         raise VerificationError("Task does not exist")
     if task.status != TaskStatus.COMPLETED.value:
         raise VerificationError("Only completed tasks are eligible for verification")
-    if task.completed_by and task.completed_by == verifier_id:
+    if not task.completed_by:
+        raise VerificationError("Task completion has no worker attribution; independent verification is unsafe")
+    if task.completed_by == verifier_id:
         raise VerificationError("The task worker cannot verify its own result")
 
     checks = _result_checks(task)
