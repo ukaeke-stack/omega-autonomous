@@ -54,9 +54,12 @@ def transition_task(
     if target not in _ALLOWED_TRANSITIONS[current]:
         raise TaskStateError(f"Task cannot transition from {current.value} to {target.value}")
 
-    if target is TaskStatus.ACCEPTED and current is TaskStatus.FAILED:
-        if task.attempt_count >= task.max_attempts:
-            raise TaskStateError("Task has exhausted its maximum execution attempts")
+    if (
+        target is TaskStatus.ACCEPTED
+        and current is TaskStatus.FAILED
+        and task.attempt_count >= task.max_attempts
+    ):
+        raise TaskStateError("Task has exhausted its maximum execution attempts")
 
     if target is TaskStatus.EXECUTING:
         if task.attempt_count >= task.max_attempts:
