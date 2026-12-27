@@ -1,14 +1,14 @@
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
 from omega_autonomous.main import app
-from omega_autonomous.models import Base
+from omega_autonomous.models import AuditEventRecord, Base
 from omega_autonomous.policy import PolicyDecision, evaluate_action
 
 
@@ -59,6 +59,33 @@ def test_objective_is_persisted_and_listed(client: TestClient) -> None:
     listed = client.get("/v1/objectives", headers=AUTH)
     assert listed.status_code == 200
     assert any(item["id"] == objective_id for item in listed.json())
+
+
+def test_objective_creation_writes_audit_event_atomically(client: TestClient) -> None:
+    response = client.post(
+        "/v1/objectives",
+        headers=AUTH,
+        json={
+            "description": "Record a durable creation event.",
+            "requested_by": "operator",
+        },
+    )
+    assert response.status_code == 201
+    with TestClient(app) as _:
+        pass
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        event = db.scalar(
+            select(AuditEventRecord).where(
+                AuditEventRecord.resource_id == response.json()["id"]
+            )
+        )
+        assert event is not None
+        assert event.event_type == "objective.created"
+        assert event.actor == "operator"
+        assert event.details == {"status": "queued"}
+    finally:
+        db.close()
 
 
 def test_protected_endpoint_rejects_missing_api_key(client: TestClient) -> None:
