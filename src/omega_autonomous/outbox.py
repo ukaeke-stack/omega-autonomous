@@ -8,7 +8,7 @@ event_key as an idempotency key because delivery is at-least-once.
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from omega_autonomous.models import AuditEventRecord, OutboxEventRecord
