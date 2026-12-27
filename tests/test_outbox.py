@@ -51,6 +51,7 @@ def test_claim_leases_event_and_increments_delivery_attempt(session: Session) ->
     assert event.status == "leased"
     assert event.attempt_count == 1
     assert event.lease_owner == "dispatcher-a"
+    assert event.lease_generation == 1
     assert event.lease_expires_at == now + timedelta(seconds=90)
 
 
@@ -61,11 +62,11 @@ def test_only_current_dispatcher_can_acknowledge(session: Session) -> None:
 
     with pytest.raises(OutboxError, match="owned by another dispatcher"):
         mark_outbox_published(
-            session, event.id, "dispatcher-b", now=now + timedelta(seconds=1)
+            session, event.id, "dispatcher-b", lease_generation=1, now=now + timedelta(seconds=1)
         )
 
     published = mark_outbox_published(
-        session, event.id, "dispatcher-a", now=now + timedelta(seconds=1)
+        session, event.id, "dispatcher-a", lease_generation=1, now=now + timedelta(seconds=1)
     )
     assert published.status == "published"
     assert published.published_at == now + timedelta(seconds=1)
@@ -81,6 +82,7 @@ def test_delivery_failure_uses_bounded_exponential_backoff(session: Session) -> 
         session,
         event.id,
         "dispatcher-a",
+        lease_generation=1,
         error="broker unavailable",
         base_backoff_seconds=7,
         max_backoff_seconds=20,
@@ -114,7 +116,7 @@ def test_exhausted_delivery_attempts_become_terminal_failed(session: Session) ->
     claim_outbox_events(session, "dispatcher-a", now=now)
 
     failed = fail_outbox_event(
-        session, event.id, "dispatcher-a", error="permanent failure", now=now
+        session, event.id, "dispatcher-a", lease_generation=1, error="permanent failure", now=now
     )
     assert failed.status == "failed"
     assert claim_outbox_events(session, "dispatcher-b", now=now + timedelta(days=1)) == []
@@ -124,7 +126,7 @@ def test_outbox_lifecycle_is_audited(session: Session) -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
     event = add_event(session)
     claim_outbox_events(session, "dispatcher-a", now=now)
-    mark_outbox_published(session, event.id, "dispatcher-a", now=now + timedelta(seconds=1))
+    mark_outbox_published(session, event.id, "dispatcher-a", lease_generation=1, now=now + timedelta(seconds=1))
 
     events = session.scalars(
         select(AuditEventRecord).where(AuditEventRecord.resource_id == str(event.id))
@@ -139,11 +141,45 @@ def test_dispatcher_can_renew_its_own_active_lease(session: Session) -> None:
     claim_outbox_events(session, "dispatcher-a", now=now, lease_seconds=10)
 
     renewed = renew_outbox_lease(
-        session, event.id, "dispatcher-a", now=now + timedelta(seconds=5), lease_seconds=90
+        session, event.id, "dispatcher-a", lease_generation=1, now=now + timedelta(seconds=5), lease_seconds=90
     )
     assert renewed.lease_expires_at == now + timedelta(seconds=95)
 
     with pytest.raises(OutboxError, match="owned by another dispatcher"):
         renew_outbox_lease(
-            session, event.id, "dispatcher-b", now=now + timedelta(seconds=6)
+            session, event.id, "dispatcher-b", lease_generation=1, now=now + timedelta(seconds=6)
         )
+
+
+
+def test_reclaimed_event_rejects_stale_generation_even_for_same_dispatcher(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    event = add_event(session)
+    claim_outbox_events(session, "dispatcher-a", now=now, lease_seconds=5)
+    reclaimed = claim_outbox_events(
+        session, "dispatcher-a", now=now + timedelta(seconds=6)
+    )
+    assert len(reclaimed) == 1
+    assert event.lease_generation == 2
+
+    with pytest.raises(OutboxError, match="missing, expired, or owned"):
+        mark_outbox_published(
+            session, event.id, "dispatcher-a", lease_generation=1,
+            now=now + timedelta(seconds=7),
+        )
+    with pytest.raises(OutboxError, match="missing, expired, or owned"):
+        fail_outbox_event(
+            session, event.id, "dispatcher-a", lease_generation=1,
+            error="stale failure", now=now + timedelta(seconds=7),
+        )
+    with pytest.raises(OutboxError, match="missing, expired, or owned"):
+        renew_outbox_lease(
+            session, event.id, "dispatcher-a", lease_generation=1,
+            now=now + timedelta(seconds=7),
+        )
+
+    mark_outbox_published(
+        session, event.id, "dispatcher-a", lease_generation=2,
+        now=now + timedelta(seconds=7),
+    )
+    assert event.status == "published"
