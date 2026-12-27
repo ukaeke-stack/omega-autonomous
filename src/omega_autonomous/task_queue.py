@@ -6,7 +6,7 @@ commit or roll back, so task and audit/outbox writes can be made atomic.
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from omega_autonomous.models import TaskRecord
