@@ -257,7 +257,7 @@ class WorkerRuntime:
                 else:
                     complete_task(session, task_id, self.worker_id, result)
                 session.commit()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - convert arbitrary handler failures into task state
             if lease_lost_event.is_set():
                 logger.warning("Not mutating task %s after its lease was lost", task_id)
                 return
