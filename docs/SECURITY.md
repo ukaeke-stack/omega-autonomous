@@ -16,13 +16,17 @@ Agents may not modify security policy, grant permissions, approve their own rest
 
 Spending is disabled by default. No agent may enable spending or expand its own limits.
 
+## Audit-event integrity
+
+Audit events are written in the same transaction as the objective creation they record. PostgreSQL migration 0003 installs a database trigger that rejects UPDATE and DELETE operations on audit_events. This protects against ordinary application-level mutation, but it is not tamper-proof against database owners/superusers, trigger removal, or privileged schema changes. Production deployment must separate application and migration roles, restrict direct table privileges, and export audit records to independently controlled retention storage.
+
 ## Required controls before production
 
 - Per-user/service identity, role-based authorization and ownership checks.
 - OAuth 2.0 with least-privilege scopes and encrypted secret storage.
 - Approval records bound to an exact action payload and expiry.
 - Per-account quotas, rate limits, idempotency keys and replay protection.
-- Append-only audit events for decisions and external actions.
+- Audit-event retention, privileged-access monitoring and independent backups.
 - Emergency stop and account/agent suspension.
 - Redaction of credentials and sensitive values from logs.
 - Human escalation for CAPTCHA, MFA, login and other access challenges.
