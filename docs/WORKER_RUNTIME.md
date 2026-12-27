@@ -76,7 +76,7 @@ Before enabling real agents or external actions, implement and test:
 
 Side-effecting handlers must prepare an `ActionRecord` before calling an external
 provider. The ledger binds a task-local action key to a canonical payload hash,
-provider identity and optional provider idempotency key. Reusing the same
+provider identity, the JSON request payload and optional provider idempotency key. Never store credentials or secrets in action payloads; use secret references resolved only at execution. Reusing the same
 (task, action key) with a different provider, payload or provider key is rejected.
 
 The action lifecycle is `prepared -> executing -> completed|failed`. Beginning
