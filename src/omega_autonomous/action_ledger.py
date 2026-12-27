@@ -91,6 +91,7 @@ def prepare_action(
         action_key=action_key,
         provider=provider,
         payload_hash=digest,
+        payload=payload,
         provider_idempotency_key=provider_idempotency_key,
         status="prepared",
     )
