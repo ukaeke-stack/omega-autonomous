@@ -127,6 +127,7 @@ class OutboxEventRecord(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     lease_owner: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    lease_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
