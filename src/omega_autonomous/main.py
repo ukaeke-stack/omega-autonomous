@@ -8,7 +8,7 @@ from omega_autonomous.auth import require_api_key
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
 from omega_autonomous.domain import ObjectiveCreate, ObjectiveRead, ObjectiveStatus
-from omega_autonomous.models import ObjectiveRecord
+from omega_autonomous.models import AuditEventRecord, ObjectiveRecord
 from omega_autonomous.policy import evaluate_action
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
@@ -36,6 +36,16 @@ def create_objective(
         status=ObjectiveStatus.QUEUED.value,
     )
     db.add(objective)
+    db.flush()
+    db.add(
+        AuditEventRecord(
+            event_type="objective.created",
+            actor=payload.requested_by,
+            resource_type="objective",
+            resource_id=str(objective.id),
+            details={"status": ObjectiveStatus.QUEUED.value},
+        )
+    )
     db.commit()
     db.refresh(objective)
     return objective
