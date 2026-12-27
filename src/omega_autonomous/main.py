@@ -1,14 +1,17 @@
-from fastapi import FastAPI
+from typing import Annotated
 
+from fastapi import Depends, FastAPI, Query
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from omega_autonomous.auth import require_api_key
 from omega_autonomous.config import settings
-from omega_autonomous.domain import Objective, ObjectiveCreate
-from omega_autonomous.policy import PolicyDecision, evaluate_action
+from omega_autonomous.db import get_db
+from omega_autonomous.domain import ObjectiveCreate, ObjectiveRead, ObjectiveStatus
+from omega_autonomous.models import ObjectiveRecord
+from omega_autonomous.policy import evaluate_action
 
-app = FastAPI(title=settings.app_name, version="0.1.0")
-
-# Temporary development-only store. Replace with PostgreSQL before enabling
-# multiple API workers, durable workflows, or production traffic.
-_objectives: dict[str, Objective] = {}
+app = FastAPI(title=settings.app_name, version="0.2.0")
 
 
 @app.get("/health/live", tags=["health"])
@@ -16,19 +19,46 @@ def liveness() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/v1/objectives", response_model=Objective, status_code=201, tags=["objectives"])
-def create_objective(payload: ObjectiveCreate) -> Objective:
-    objective = Objective(**payload.model_dump())
-    _objectives[str(objective.id)] = objective
+@app.post(
+    "/v1/objectives",
+    response_model=ObjectiveRead,
+    status_code=201,
+    tags=["objectives"],
+    dependencies=[Depends(require_api_key)],
+)
+def create_objective(
+    payload: ObjectiveCreate,
+    db: Annotated[Session, Depends(get_db)],
+) -> ObjectiveRecord:
+    objective = ObjectiveRecord(
+        description=payload.description,
+        requested_by=payload.requested_by,
+        status=ObjectiveStatus.QUEUED.value,
+    )
+    db.add(objective)
+    db.commit()
+    db.refresh(objective)
     return objective
 
 
-@app.get("/v1/objectives", response_model=list[Objective], tags=["objectives"])
-def list_objectives() -> list[Objective]:
-    return list(_objectives.values())
+@app.get(
+    "/v1/objectives",
+    response_model=list[ObjectiveRead],
+    tags=["objectives"],
+    dependencies=[Depends(require_api_key)],
+)
+def list_objectives(db: Annotated[Session, Depends(get_db)]) -> list[ObjectiveRecord]:
+    statement = select(ObjectiveRecord).order_by(ObjectiveRecord.created_at.desc())
+    return list(db.scalars(statement).all())
 
 
-@app.get("/v1/policy/evaluate", tags=["governance"])
-def policy_evaluate(action: str) -> dict[str, str]:
+@app.get(
+    "/v1/policy/evaluate",
+    tags=["governance"],
+    dependencies=[Depends(require_api_key)],
+)
+def policy_evaluate(
+    action: Annotated[str, Query(min_length=1, max_length=200)],
+) -> dict[str, str]:
     decision = evaluate_action(action, spending_enabled=settings.spending_enabled)
     return {"action": action, "decision": decision.value}
