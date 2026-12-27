@@ -69,7 +69,7 @@ def prepare_action(
     if provider_idempotency_key is not None:
         _validate_text(provider_idempotency_key, "provider_idempotency_key", 250)
     if not isinstance(payload, dict):
-        raise ValueError("Action payload must be an object")
+        raise TypeError("Action payload must be an object")
     digest = payload_digest(payload)
     existing = session.scalar(
         select(ActionRecord).where(
@@ -161,7 +161,7 @@ def complete_action(
     now: datetime | None = None,
 ) -> ActionRecord:
     if not isinstance(outcome, dict):
-        raise ValueError("Action outcome must be an object")
+        raise TypeError("Action outcome must be an object")
     payload_digest(outcome)
     current = _now(now)
     action = session.scalar(select(ActionRecord).where(ActionRecord.id == action_id).with_for_update())
