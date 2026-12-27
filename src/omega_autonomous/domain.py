@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import StrEnum
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ObjectiveStatus(StrEnum):
@@ -14,9 +14,36 @@ class ObjectiveCreate(BaseModel):
     requested_by: str = Field(default="api", min_length=1, max_length=200)
 
 
-class Objective(BaseModel):
-    id: UUID = Field(default_factory=uuid4)
+class ObjectiveRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
     description: str
     requested_by: str
-    status: ObjectiveStatus = ObjectiveStatus.QUEUED
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    status: ObjectiveStatus
+    created_at: datetime
+
+
+class TaskCreate(BaseModel):
+    task_type: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,99}$")
+    payload: dict
+    max_attempts: int = Field(default=5, ge=1, le=20)
+    deadline_at: datetime | None = None
+
+
+class TaskRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    task_type: str
+    status: str
+    result: dict | None
+    attempt_count: int
+    max_attempts: int
+    available_at: datetime
+    deadline_at: datetime | None
+    cancellation_requested_at: datetime | None
+    error_code: str | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime

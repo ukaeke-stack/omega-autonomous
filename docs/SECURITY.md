@@ -1,5 +1,9 @@
 # Security baseline
 
+## API authentication
+
+All versioned API routes require the configured API_KEY supplied in the X-API-Key header. If no key is configured, protected endpoints fail closed with HTTP 503. The public liveness endpoint exposes no account or application data. This single-key mechanism is an initial service-authentication foundation, not multi-user identity or role-based access control.
+
 ## Default-deny action policy
 
 Only explicitly allowlisted public read-only actions are allowed without approval. Restricted external side effects require an approval decision. Unknown actions and prohibited actions are denied.
@@ -12,15 +16,19 @@ Agents may not modify security policy, grant permissions, approve their own rest
 
 Spending is disabled by default. No agent may enable spending or expand its own limits.
 
+## Audit-event integrity
+
+Audit events are written in the same transaction as the objective creation they record. PostgreSQL migration 0003 installs a database trigger that rejects UPDATE and DELETE operations on audit_events. This protects against ordinary application-level mutation, but it is not tamper-proof against database owners/superusers, trigger removal, or privileged schema changes. Production deployment must separate application and migration roles, restrict direct table privileges, and export audit records to independently controlled retention storage.
+
 ## Required controls before production
 
+- Per-user/service identity, role-based authorization and ownership checks.
 - OAuth 2.0 with least-privilege scopes and encrypted secret storage.
-- Authenticated users and service identities with explicit ownership checks.
 - Approval records bound to an exact action payload and expiry.
 - Per-account quotas, rate limits, idempotency keys and replay protection.
-- Append-only audit events for decisions and external actions.
+- Audit-event retention, privileged-access monitoring and independent backups.
 - Emergency stop and account/agent suspension.
 - Redaction of credentials and sensitive values from logs.
 - Human escalation for CAPTCHA, MFA, login and other access challenges.
 
-The initial API scaffold is not production-ready and does not yet implement these controls.
+The current API-key mechanism and action policy are not a complete production security system.
