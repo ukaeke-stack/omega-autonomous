@@ -29,6 +29,15 @@ from omega_autonomous.policy import evaluate_action
 app = FastAPI(title=settings.app_name, version="0.2.0")
 
 
+def _idempotency_matches(task: TaskRecord, payload: TaskCreate) -> bool:
+    return (
+        task.task_type == payload.task_type
+        and task.payload == payload.payload
+        and task.max_attempts == payload.max_attempts
+        and task.deadline_at == payload.deadline_at
+    )
+
+
 @app.get("/health/live", tags=["health"])
 def liveness() -> dict[str, str]:
     return {"status": "ok"}
@@ -120,6 +129,11 @@ def create_task(
             select(TaskRecord).where(TaskRecord.idempotency_key == idempotency_key)
         )
         if existing is not None:
+            if not _idempotency_matches(existing, payload):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency-Key was already used with a different task request",
+                )
             response.status_code = status.HTTP_200_OK
             return existing
 
@@ -162,6 +176,11 @@ def create_task(
                 select(TaskRecord).where(TaskRecord.idempotency_key == idempotency_key)
             )
             if existing is not None:
+                if not _idempotency_matches(existing, payload):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Idempotency-Key was already used with a different task request",
+                    )
                 response.status_code = status.HTTP_200_OK
                 return existing
         raise
