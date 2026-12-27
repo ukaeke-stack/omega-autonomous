@@ -81,8 +81,11 @@ def test_objective_creation_writes_audit_event_atomically(client: TestClient) ->
         )
         assert event is not None
         assert event.event_type == "objective.created"
-        assert event.actor == "operator"
-        assert event.details == {"status": "queued"}
+        assert event.actor == "api-service"
+        assert event.details == {
+            "status": "queued",
+            "requested_by": "operator",
+        }
     finally:
         db_generator.close()
 
