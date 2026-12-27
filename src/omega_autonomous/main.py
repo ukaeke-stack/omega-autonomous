@@ -23,8 +23,8 @@ from omega_autonomous.models import (
     OutboxEventRecord,
     TaskRecord,
 )
-from omega_autonomous.task_state import TaskStatus
 from omega_autonomous.policy import evaluate_action
+from omega_autonomous.task_state import TaskStatus
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
 
