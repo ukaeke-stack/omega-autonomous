@@ -1,0 +1,247 @@
+"""Database-backed task claiming and lease operations.
+
+All functions participate in the caller's SQLAlchemy transaction. The caller must
+commit or roll back, so task and audit/outbox writes can be made atomic.
+"""
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import and_, or_, select, update
+from sqlalchemy.orm import Session
+
+from omega_autonomous.models import TaskRecord
+from omega_autonomous.task_state import TaskStatus
+
+
+class TaskQueueError(ValueError):
+    """Raised when a task cannot be claimed or mutated by the supplied worker."""
+
+
+def _now(value: datetime | None) -> datetime:
+    current = value or datetime.now(UTC)
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError("Task queue timestamps must be timezone-aware")
+    return current
+
+
+def _validate_worker(worker_id: str) -> None:
+    if not worker_id or len(worker_id) > 200 or worker_id.strip() != worker_id:
+        raise ValueError("worker_id must contain 1-200 non-whitespace-padded characters")
+
+
+def _deadline_passed(session: Session, task_id: UUID, now: datetime) -> bool:
+    statement = select(TaskRecord.id).where(
+        TaskRecord.id == task_id,
+        TaskRecord.deadline_at.is_not(None),
+        TaskRecord.deadline_at <= now,
+    )
+    return session.scalar(statement) is not None
+
+
+def claim_tasks(
+    session: Session,
+    worker_id: str,
+    *,
+    limit: int = 1,
+    lease_seconds: int = 60,
+    now: datetime | None = None,
+) -> list[TaskRecord]:
+    """Recover expired leases and atomically claim ready tasks.
+
+    PostgreSQL workers use SELECT FOR UPDATE SKIP LOCKED to avoid claiming the
+    same task. These functions do not commit; transaction ownership stays with
+    the caller.
+    """
+    _validate_worker(worker_id)
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    if not 1 <= lease_seconds <= 3600:
+        raise ValueError("lease_seconds must be between 1 and 3600")
+    current = _now(now)
+
+    expired = session.scalars(
+        select(TaskRecord)
+        .where(
+            TaskRecord.status == TaskStatus.EXECUTING.value,
+            TaskRecord.lease_expires_at.is_not(None),
+            TaskRecord.lease_expires_at <= current,
+        )
+        .with_for_update(skip_locked=True)
+    ).all()
+    for task in expired:
+        if _deadline_passed(session, task.id, current):
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "deadline_exceeded"
+            task.error_message = "Task deadline elapsed while its worker lease expired"
+        elif task.attempt_count >= task.max_attempts:
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "lease_expired_max_attempts"
+            task.error_message = "Worker lease expired after the maximum attempts"
+        else:
+            task.status = TaskStatus.ACCEPTED.value
+            task.available_at = current
+            task.error_code = "worker_lease_expired"
+            task.error_message = "Worker lease expired; task returned to the queue"
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.updated_at = current
+
+    session.execute(
+        update(TaskRecord)
+        .where(
+            TaskRecord.status == TaskStatus.ACCEPTED.value,
+            TaskRecord.deadline_at.is_not(None),
+            TaskRecord.deadline_at <= current,
+        )
+        .values(
+            status=TaskStatus.FAILED.value,
+            error_code="deadline_exceeded",
+            error_message="Task deadline elapsed before execution",
+            updated_at=current,
+        )
+    )
+
+    ready = session.scalars(
+        select(TaskRecord)
+        .where(
+            TaskRecord.status == TaskStatus.ACCEPTED.value,
+            TaskRecord.available_at <= current,
+            or_(TaskRecord.deadline_at.is_(None), TaskRecord.deadline_at > current),
+            TaskRecord.attempt_count < TaskRecord.max_attempts,
+        )
+        .order_by(TaskRecord.created_at, TaskRecord.id)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+    ).all()
+
+    lease_expiry = current + timedelta(seconds=lease_seconds)
+    for task in ready:
+        task.status = TaskStatus.EXECUTING.value
+        task.attempt_count += 1
+        task.lease_owner = worker_id
+        task.lease_expires_at = lease_expiry
+        task.updated_at = current
+    session.flush()
+    return list(ready)
+
+
+def renew_lease(
+    session: Session,
+    task_id: UUID,
+    worker_id: str,
+    *,
+    lease_seconds: int = 60,
+    now: datetime | None = None,
+) -> TaskRecord:
+    _validate_worker(worker_id)
+    if not 1 <= lease_seconds <= 3600:
+        raise ValueError("lease_seconds must be between 1 and 3600")
+    current = _now(now)
+    task = session.scalar(
+        select(TaskRecord)
+        .where(
+            TaskRecord.id == task_id,
+            TaskRecord.status == TaskStatus.EXECUTING.value,
+            TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_expires_at > current,
+        )
+        .with_for_update()
+    )
+    if task is None:
+        raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
+    task.lease_expires_at = current + timedelta(seconds=lease_seconds)
+    task.updated_at = current
+    session.flush()
+    return task
+
+
+def complete_task(
+    session: Session,
+    task_id: UUID,
+    worker_id: str,
+    result: dict,
+    *,
+    now: datetime | None = None,
+) -> TaskRecord:
+    _validate_worker(worker_id)
+    current = _now(now)
+    task = session.scalar(
+        select(TaskRecord)
+        .where(
+            TaskRecord.id == task_id,
+            TaskRecord.status == TaskStatus.EXECUTING.value,
+            TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_expires_at > current,
+        )
+        .with_for_update()
+    )
+    if task is None:
+        raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
+    if _deadline_passed(session, task.id, current):
+        task.status = TaskStatus.FAILED.value
+        task.error_code = "deadline_exceeded"
+        task.error_message = "Task deadline elapsed before completion"
+    else:
+        task.status = TaskStatus.COMPLETED.value
+        task.result = result
+        task.error_code = None
+        task.error_message = None
+    task.lease_owner = None
+    task.lease_expires_at = None
+    task.updated_at = current
+    session.flush()
+    return task
+
+
+def fail_task(
+    session: Session,
+    task_id: UUID,
+    worker_id: str,
+    *,
+    error_code: str,
+    error_message: str,
+    base_backoff_seconds: int = 5,
+    max_backoff_seconds: int = 300,
+    now: datetime | None = None,
+) -> TaskRecord:
+    _validate_worker(worker_id)
+    if not error_code or len(error_code) > 100:
+        raise ValueError("error_code must contain 1-100 characters")
+    if not error_message or len(error_message) > 4000:
+        raise ValueError("error_message must contain 1-4000 characters")
+    if base_backoff_seconds < 1 or max_backoff_seconds < base_backoff_seconds:
+        raise ValueError("backoff limits must be positive and maximum must be >= base")
+    current = _now(now)
+    task = session.scalar(
+        select(TaskRecord)
+        .where(
+            TaskRecord.id == task_id,
+            TaskRecord.status == TaskStatus.EXECUTING.value,
+            TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_expires_at > current,
+        )
+        .with_for_update()
+    )
+    if task is None:
+        raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
+
+    retry_allowed = (
+        task.attempt_count < task.max_attempts
+        and not _deadline_passed(session, task.id, current)
+    )
+    task.error_code = error_code
+    task.error_message = error_message
+    if retry_allowed:
+        delay = min(
+            base_backoff_seconds * (2 ** max(task.attempt_count - 1, 0)),
+            max_backoff_seconds,
+        )
+        task.status = TaskStatus.ACCEPTED.value
+        task.available_at = current + timedelta(seconds=delay)
+    else:
+        task.status = TaskStatus.FAILED.value
+    task.lease_owner = None
+    task.lease_expires_at = None
+    task.updated_at = current
+    session.flush()
+    return task
