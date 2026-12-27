@@ -225,7 +225,7 @@ def recover_uncertain_actions(session: Session, *, now: datetime | None = None) 
                 TaskRecord.lease_expires_at <= current,
             ),
         )
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True, of=ActionRecord)
     ).all()
     for action in actions:
         action.status = "unknown"
