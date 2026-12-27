@@ -61,6 +61,7 @@ def test_prepare_action_is_idempotent_and_rejects_key_payload_reuse(session: Ses
         provider_idempotency_key="task-action-1",
     )
     assert repeated.id == first.id
+    assert first.payload == {"to": "ops@example.test"}
     with pytest.raises(ActionLedgerError, match="different provider or payload"):
         prepare_action(session, task.id, "send-report", "mail-provider", {"to": "other@example.test"},
                        provider_idempotency_key="task-action-1")
