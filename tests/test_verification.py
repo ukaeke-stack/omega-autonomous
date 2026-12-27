@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from omega_autonomous.models import AuditEventRecord, Base, TaskRecord, VerificationRecord
+from omega_autonomous.models import AuditEventRecord, Base, TaskRecord
 from omega_autonomous.verification import VerificationError, verify_task_result
 
 
