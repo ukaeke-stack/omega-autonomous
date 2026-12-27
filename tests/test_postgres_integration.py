@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, delete, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from omega_autonomous.models import AuditEventRecord, TaskRecord
+from omega_autonomous.models import AuditEventRecord, TaskRecord, VerificationRecord
 from omega_autonomous.task_queue import claim_tasks
 
 POSTGRES_URL = os.getenv("TEST_POSTGRES_URL")
@@ -84,3 +84,50 @@ def test_postgres_skip_locked_prevents_duplicate_worker_claims(postgres_engine) 
         with Session(postgres_engine) as cleanup:
             cleanup.execute(delete(TaskRecord).where(TaskRecord.id == task_id))
             cleanup.commit()
+
+
+
+def test_postgres_verification_records_reject_update_and_delete(postgres_engine) -> None:
+    with Session(postgres_engine) as session:
+        task = TaskRecord(
+            task_type="verification.integration",
+            status="completed",
+            payload={},
+            result={"summary": "integration test"},
+            created_by="ci",
+            completed_by="worker-ci",
+            max_attempts=1,
+        )
+        session.add(task)
+        session.flush()
+        record = VerificationRecord(
+            task_id=task.id,
+            verifier_id="qa-ci",
+            passed=True,
+            checks=[{"name": "summary_present", "passed": True}],
+            summary="Append-only integration test.",
+        )
+        session.add(record)
+        session.commit()
+        record_id = record.id
+        task_id = task.id
+
+    with Session(postgres_engine) as session:
+        with pytest.raises(DBAPIError):
+            session.execute(
+                update(VerificationRecord)
+                .where(VerificationRecord.id == record_id)
+                .values(summary="tampered")
+            )
+        session.rollback()
+
+    with Session(postgres_engine) as session:
+        with pytest.raises(DBAPIError):
+            session.execute(
+                delete(VerificationRecord).where(VerificationRecord.id == record_id)
+            )
+        session.rollback()
+
+    with Session(postgres_engine) as session:
+        session.execute(delete(TaskRecord).where(TaskRecord.id == task_id))
+        session.commit()
