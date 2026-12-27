@@ -46,7 +46,10 @@ def _valid_timestamp(value: object) -> bool:
 def _valid_http_url(value: object) -> bool:
     if not isinstance(value, str) or not value.strip():
         return False
-    parsed = urlsplit(value)
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return False
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
 
