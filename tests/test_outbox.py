@@ -10,6 +10,7 @@ from omega_autonomous.outbox import (
     claim_outbox_events,
     fail_outbox_event,
     mark_outbox_published,
+    renew_outbox_lease,
 )
 
 
@@ -129,3 +130,20 @@ def test_outbox_lifecycle_is_audited(session: Session) -> None:
         select(AuditEventRecord).where(AuditEventRecord.resource_id == str(event.id))
     ).all()
     assert {item.event_type for item in events} == {"outbox.claimed", "outbox.published"}
+
+
+
+def test_dispatcher_can_renew_its_own_active_lease(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    event = add_event()
+    claim_outbox_events(session, "dispatcher-a", now=now, lease_seconds=10)
+
+    renewed = renew_outbox_lease(
+        session, event.id, "dispatcher-a", now=now + timedelta(seconds=5), lease_seconds=90
+    )
+    assert renewed.lease_expires_at == now + timedelta(seconds=95)
+
+    with pytest.raises(OutboxError, match="owned by another dispatcher"):
+        renew_outbox_lease(
+            session, event.id, "dispatcher-b", now=now + timedelta(seconds=6)
+        )
