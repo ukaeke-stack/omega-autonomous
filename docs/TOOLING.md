@@ -10,7 +10,7 @@ The existing CI workflow runs the Ruff linter, applies Alembic migrations agains
 
 The Security workflow adds three independent checks:
 
-- **pip-audit** checks installed third-party Python dependencies against published vulnerability advisories. The project itself is installed editable and excluded from the PyPI audit; it is not a published third-party dependency.
+- **pip-audit** checks a frozen list of resolved third-party Python dependencies against published vulnerability advisories. Editable local application code is excluded from the dependency list; the workflow still audits the application's installed third-party dependencies.
 - **Bandit** performs Python source security analysis over `src/`. Findings need triage; do not suppress rules merely to obtain a green build.
 - **GitHub CodeQL** performs semantic static analysis and uploads supported findings to repository code scanning.
 
@@ -25,14 +25,15 @@ python -m pip install -e .
 python -m pip install "ruff>=0.6,<1" "pytest>=8.3,<9" "pip-audit>=2.7,<3" "bandit>=1.8,<2"
 ruff check .
 pytest
-pip-audit --local --strict --skip-editable
+python -m pip freeze --exclude-editable > /tmp/audit-requirements.txt
+pip-audit --requirement /tmp/audit-requirements.txt --strict
 bandit -r src -ll -ii
 ```
 
 ## Limits and operating rules
 
 - These checks do not prove the application is secure or production-ready.
-- Dependency results cover the resolved third-party packages installed by that workflow run.
+- Dependency results cover the resolved third-party packages frozen by that workflow run.
 - Scans run against repository code and dependency metadata; they do not authorize live penetration tests or tests against third-party systems.
 - Never put credentials in workflow files, fixtures, logs, or artifacts.
 - Keep GitHub Actions permissions least-privileged. Do not expose write-capable secrets to untrusted pull-request code.
