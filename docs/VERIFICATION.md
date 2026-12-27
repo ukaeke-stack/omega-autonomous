@@ -49,3 +49,14 @@ Future task-type validators should:
 
 The current service stores named checks and verifier identity. Validator version
 and richer provenance fields are planned for a later migration.
+
+
+## Identity and trust boundary
+
+The current service compares the recorded `completed_by` worker identifier with
+the supplied `verifier_id` and rejects matching values. These identifiers are
+not yet backed by separate authenticated principals: Phase 1 currently uses a
+single shared API key, and worker/verifier service credentials and RBAC are not
+implemented. Therefore this check is a lifecycle guard, not a cryptographic or
+administrative separation guarantee. Keep the verifier internal until distinct
+service identities and least-privilege database/API permissions are deployed.
