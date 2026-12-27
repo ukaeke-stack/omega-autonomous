@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -160,7 +161,7 @@ def test_task_submission_is_idempotent_and_creates_outbox_atomically(
     db_generator = app.dependency_overrides[get_db]()
     db = next(db_generator)
     try:
-        task = db.get(TaskRecord, first.json()["id"])
+        task = db.get(TaskRecord, UUID(first.json()["id"]))
         outbox = db.scalars(
             select(OutboxEventRecord).where(
                 OutboxEventRecord.aggregate_id == first.json()["id"]
@@ -231,7 +232,7 @@ def test_running_task_cancellation_is_a_cooperative_request(client: TestClient) 
     db_generator = app.dependency_overrides[get_db]()
     db = next(db_generator)
     try:
-        task = db.get(TaskRecord, task_id)
+        task = db.get(TaskRecord, UUID(task_id))
         assert task is not None
         task.status = "executing"
         task.attempt_count = 1
