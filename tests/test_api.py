@@ -71,9 +71,8 @@ def test_objective_creation_writes_audit_event_atomically(client: TestClient) ->
         },
     )
     assert response.status_code == 201
-    with TestClient(app) as _:
-        pass
-    db = next(app.dependency_overrides[get_db]())
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
     try:
         event = db.scalar(
             select(AuditEventRecord).where(
@@ -85,7 +84,7 @@ def test_objective_creation_writes_audit_event_atomically(client: TestClient) ->
         assert event.actor == "operator"
         assert event.details == {"status": "queued"}
     finally:
-        db.close()
+        db_generator.close()
 
 
 def test_protected_endpoint_rejects_missing_api_key(client: TestClient) -> None:
