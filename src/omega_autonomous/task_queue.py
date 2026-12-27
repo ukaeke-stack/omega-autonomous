@@ -6,7 +6,7 @@ commit or roll back, so task and audit/outbox writes can be made atomic.
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from omega_autonomous.models import AuditEventRecord, TaskRecord
@@ -115,20 +115,21 @@ def claim_tasks(
             {"recovery_action": task.status},
         )
 
-    session.execute(
-        update(TaskRecord)
+    expired_before_start = session.scalars(
+        select(TaskRecord)
         .where(
             TaskRecord.status == TaskStatus.ACCEPTED.value,
             TaskRecord.deadline_at.is_not(None),
             TaskRecord.deadline_at <= current,
         )
-        .values(
-            status=TaskStatus.FAILED.value,
-            error_code="deadline_exceeded",
-            error_message="Task deadline elapsed before execution",
-            updated_at=current,
-        )
-    )
+        .with_for_update(skip_locked=True)
+    ).all()
+    for task in expired_before_start:
+        task.status = TaskStatus.FAILED.value
+        task.error_code = "deadline_exceeded"
+        task.error_message = "Task deadline elapsed before execution"
+        task.updated_at = current
+        _record_event(session, "task.deadline_exceeded", "task-queue", task)
 
     ready = session.scalars(
         select(TaskRecord)
