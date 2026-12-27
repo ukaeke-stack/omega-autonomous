@@ -195,3 +195,16 @@ def test_worker_acknowledges_cooperative_cancellation(session: Session) -> None:
     assert cancelled.status == "cancelled"
     assert cancelled.lease_owner is None
     assert cancelled.lease_expires_at is None
+
+
+
+def test_expired_lease_does_not_retry_a_cancelled_task(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    task = add_task(session)
+    claim_tasks(session, "worker-a", now=now, lease_seconds=5)
+    task.cancellation_requested_at = now + timedelta(seconds=1)
+
+    assert claim_tasks(session, "worker-b", now=now + timedelta(seconds=6)) == []
+    assert task.status == "cancelled"
+    assert task.lease_owner is None
+    assert task.lease_expires_at is None
