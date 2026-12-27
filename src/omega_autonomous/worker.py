@@ -8,6 +8,7 @@ import signal
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from threading import Event, Thread
 from typing import Protocol
 from uuid import UUID, uuid4
@@ -32,18 +33,39 @@ class TaskCancelled(Exception):
     """Raised by a cooperative handler after a cancellation request."""
 
 
+class TaskDeadlineExceeded(TaskCancelled):
+    """Raised when a task's execution deadline has elapsed."""
+
+
+def _deadline_has_passed(deadline_at: datetime | None) -> bool:
+    if deadline_at is None:
+        return False
+    # SQLite drops timezone metadata for DateTime(timezone=True); persisted values
+    # are UTC, so restore UTC when a test/local SQLite connection returns naive data.
+    if deadline_at.tzinfo is None or deadline_at.utcoffset() is None:
+        deadline_at = deadline_at.replace(tzinfo=UTC)
+    return datetime.now(UTC) >= deadline_at
+
+
 @dataclass(frozen=True)
 class TaskContext:
     task_id: UUID
     task_type: str
     payload: dict
+    deadline_at: datetime | None
     _cancellation_event: Event = field(repr=False, compare=False)
 
     @property
     def cancellation_requested(self) -> bool:
         return self._cancellation_event.is_set()
 
+    @property
+    def deadline_exceeded(self) -> bool:
+        return _deadline_has_passed(self.deadline_at)
+
     def raise_if_cancelled(self) -> None:
+        if self.deadline_exceeded:
+            raise TaskDeadlineExceeded("Task execution deadline has elapsed")
         if self.cancellation_requested:
             raise TaskCancelled("Task cancellation was requested")
 
@@ -192,6 +214,7 @@ class WorkerRuntime:
                 return
             task_type = task.task_type
             payload = dict(task.payload)
+            deadline_at = task.deadline_at
 
         handler = self.registry.get(task_type)
         if handler is None:
@@ -209,6 +232,7 @@ class WorkerRuntime:
             task_id=task_id,
             task_type=task_type,
             payload=payload,
+            deadline_at=deadline_at,
             _cancellation_event=cancellation_event,
         )
 
@@ -265,7 +289,9 @@ class WorkerRuntime:
                         lease_lost_event.set()
                         cancellation_event.set()
                         return
-                    if task.cancellation_requested_at is not None:
+                    if task.cancellation_requested_at is not None or _deadline_has_passed(
+                        task.deadline_at
+                    ):
                         cancellation_event.set()
                     renew_lease(
                         session,
@@ -306,7 +332,12 @@ class WorkerRuntime:
         cancellation_event: Event,
     ) -> None:
         # Exception messages are deliberately excluded to avoid persisting secrets.
-        error_code = "handler_cancelled" if isinstance(error, TaskCancelled) else "handler_error"
+        if isinstance(error, TaskDeadlineExceeded):
+            error_code = "task_deadline_exceeded"
+        elif isinstance(error, TaskCancelled):
+            error_code = "handler_cancelled"
+        else:
+            error_code = "handler_error"
         error_message = f"Task handler raised {type(error).__name__}"
         try:
             with self.session_factory() as session:
