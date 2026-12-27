@@ -161,6 +161,7 @@ class ActionRecord(Base):
     action_key: Mapped[str] = mapped_column(String(200), nullable=False)
     provider: Mapped[str] = mapped_column(String(100), nullable=False)
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     provider_idempotency_key: Mapped[str | None] = mapped_column(String(250), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="prepared")
     lease_owner: Mapped[str | None] = mapped_column(String(200), nullable=True)
