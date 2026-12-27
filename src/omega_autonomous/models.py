@@ -70,6 +70,7 @@ class TaskRecord(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="accepted")
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    completed_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
     idempotency_key: Mapped[str | None] = mapped_column(String(200), nullable=True, unique=True)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -133,4 +134,24 @@ class OutboxEventRecord(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+
+class VerificationRecord(Base):
+    __tablename__ = "verification_records"
+    __table_args__ = (
+        Index("ix_verification_task_created", "task_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tasks.id", ondelete="RESTRICT"), nullable=False
+    )
+    verifier_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    passed: Mapped[bool] = mapped_column(nullable=False)
+    checks: Mapped[list] = mapped_column(JSON, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )

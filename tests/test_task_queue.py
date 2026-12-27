@@ -77,6 +77,7 @@ def test_completion_releases_lease_and_sets_completed_not_verified(session: Sess
     )
 
     assert completed.status == "completed"
+    assert completed.completed_by == "worker-a"
     assert completed.result == {"summary": "done"}
     assert completed.lease_owner is None
     assert completed.lease_expires_at is None

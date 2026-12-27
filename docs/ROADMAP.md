@@ -3,7 +3,7 @@
 The phases are sequential at the capability level; implementation may batch independent work where dependencies permit. OMEGA AUTONOMOUS is autonomous by default for routine authorised work. Human approval is reserved for narrow, material-risk boundaries rather than ordinary operational decisions.
 
 1. **Core infrastructure:** API, authentication foundation, database schema and migrations, model-provider interface, durable task persistence, idempotent task API, transactional outbox, leases, retries, deadlines, cancellation, dead-letter handling and cloud packaging.
-2. **Autonomous intelligence:** master orchestrator, agent registry, specialised agents, planning, delegation, coordination, persistent memory and independent result verification.
+2. **Autonomous intelligence:** master orchestrator, agent registry, specialised agents, planning, delegation, coordination, persistent memory and domain-specific independent result verification.
 3. **Application connectors:** OAuth lifecycle, social, messaging, email, productivity and business integrations.
 4. **Autonomous execution:** browser sessions, DOM-first interaction with visual fallback, action verification, schedules, retries and recovery.
 5. **Security and governance:** enforceable capability permissions, narrowly scoped approvals, quotas, secret management, append-only audit events, emergency stop and independent policy enforcement.
@@ -33,3 +33,12 @@ See [Autonomy and Evolution](AUTONOMY_AND_EVOLUTION.md) for the full architectur
 - Agent-reported completion is not verified completion; independent checks determine the verified state.
 - Self-modifying code must pass isolated tests, security checks and independent evaluation before release.
 - Benchmark browser workflows and model/tool changes against comparable baselines before making efficiency claims.
+
+
+## Verification implementation status
+
+The initial structural verification service is being added in Phase 2. It
+separates worker completion from verified completion, requires a different
+verifier identity, records named checks and audit provenance, and protects
+verification records from ordinary PostgreSQL mutation. Domain-specific factual
+validators and source-level verification remain outstanding.
