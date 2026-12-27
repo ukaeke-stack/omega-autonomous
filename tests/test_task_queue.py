@@ -1,10 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from omega_autonomous.models import Base, TaskRecord
+from omega_autonomous.models import AuditEventRecord, Base, TaskRecord
 from omega_autonomous.task_queue import (
     TaskQueueError,
     claim_tasks,
@@ -155,3 +155,20 @@ def test_worker_cannot_complete_after_lease_expiry(session: Session) -> None:
         complete_task(
             session, task.id, "worker-a", {"summary": "late"}, now=now + timedelta(seconds=6)
         )
+
+
+
+def test_task_transitions_are_audited_in_the_same_transaction(session: Session) -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    task = add_task(session)
+    claim_tasks(session, "worker-a", now=now)
+    complete_task(session, task.id, "worker-a", {"summary": "done"}, now=now)
+
+    events = session.scalars(
+        select(AuditEventRecord)
+        .where(AuditEventRecord.resource_id == str(task.id))
+        .order_by(AuditEventRecord.created_at, AuditEventRecord.event_type)
+    ).all()
+
+    assert {event.event_type for event in events} == {"task.claimed", "task.completed"}
+    assert {event.actor for event in events} == {"worker:worker-a"}
