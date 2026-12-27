@@ -30,6 +30,7 @@ def add_task(session: Session, **overrides) -> TaskRecord:
         "payload": {"query": "test"},
         "created_by": "test-operator",
         "max_attempts": 3,
+        "available_at": datetime(2026, 12, 27, 11, tzinfo=UTC),
     }
     values.update(overrides)
     task = TaskRecord(**values)
