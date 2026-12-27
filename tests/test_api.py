@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -214,3 +216,32 @@ def test_idempotency_key_cannot_be_reused_for_different_task(client: TestClient)
 
     assert first.status_code == 201
     assert conflicting.status_code == 409
+
+
+
+def test_running_task_cancellation_is_a_cooperative_request(client: TestClient) -> None:
+    created = client.post(
+        "/v1/tasks",
+        headers=AUTH,
+        json={"task_type": "research", "payload": {"query": "long task"}},
+    )
+    assert created.status_code == 201
+    task_id = created.json()["id"]
+
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
+    try:
+        task = db.get(TaskRecord, task_id)
+        assert task is not None
+        task.status = "executing"
+        task.attempt_count = 1
+        task.lease_owner = "worker-test"
+        task.lease_expires_at = datetime.now(UTC) + timedelta(minutes=2)
+        db.commit()
+    finally:
+        db_generator.close()
+
+    cancelled = client.post(f"/v1/tasks/{task_id}/cancel", headers=AUTH)
+    assert cancelled.status_code == 202
+    assert cancelled.json()["status"] == "executing"
+    assert cancelled.json()["cancellation_requested_at"] is not None
