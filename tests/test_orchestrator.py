@@ -35,7 +35,6 @@ def registry():
             AgentDefinition(
                 agent_id="research-agent",
                 task_types=frozenset({"research.collect", "research.summarise"}),
-                max_concurrency=2,
             ),
             AgentDefinition(
                 agent_id="qa-agent",
