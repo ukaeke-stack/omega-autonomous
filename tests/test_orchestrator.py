@@ -1,0 +1,179 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
+from omega_autonomous.models import Base, ObjectiveRecord, TaskRecord
+from omega_autonomous.orchestrator import (
+    AgentDefinition,
+    AgentRegistry,
+    ExecutionPlan,
+    PlanStep,
+    PlanningError,
+    persist_execution_plan,
+    validate_execution_plan,
+)
+from omega_autonomous.task_queue import claim_tasks
+
+
+@pytest.fixture
+def session():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        yield db
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def registry():
+    return AgentRegistry(
+        (
+            AgentDefinition(
+                agent_id="research-agent",
+                task_types=frozenset({"research.collect", "research.summarise"}),
+                max_concurrency=2,
+            ),
+            AgentDefinition(
+                agent_id="qa-agent",
+                task_types=frozenset({"quality.check"}),
+            ),
+        )
+    )
+
+
+def make_objective(session):
+    objective = ObjectiveRecord(
+        description="Research a market and verify the resulting report.",
+        requested_by="test",
+        status="queued",
+    )
+    session.add(objective)
+    session.flush()
+    return objective
+
+
+def plan_for(objective_id):
+    return ExecutionPlan(
+        objective_id=objective_id,
+        planner_id="test-planner",
+        steps=(
+            PlanStep(
+                step_id="collect",
+                agent_id="research-agent",
+                task_type="research.collect",
+                payload={"query": "public market information"},
+            ),
+            PlanStep(
+                step_id="summarise",
+                agent_id="research-agent",
+                task_type="research.summarise",
+                payload={"format": "evidence_report"},
+                depends_on=("collect",),
+            ),
+            PlanStep(
+                step_id="quality",
+                agent_id="qa-agent",
+                task_type="quality.check",
+                payload={"check": "source_integrity"},
+                depends_on=("summarise",),
+            ),
+        ),
+    )
+
+
+def test_plan_validation_rejects_cycles_and_unknown_dependencies(session):
+    objective = make_objective(session)
+    base = plan_for(objective.id)
+    cycle = ExecutionPlan(
+        objective_id=objective.id,
+        steps=(
+            PlanStep("first", "research-agent", "research.collect", {}, ("second",)),
+            PlanStep("second", "research-agent", "research.summarise", {}, ("first",)),
+        ),
+    )
+    with pytest.raises(PlanningError, match="cycle"):
+        validate_execution_plan(cycle, registry())
+
+    unknown = ExecutionPlan(
+        objective_id=objective.id,
+        steps=(
+            PlanStep("first", "research-agent", "research.collect", {}, ("missing",)),
+        ),
+    )
+    with pytest.raises(PlanningError, match="unknown step"):
+        validate_execution_plan(unknown, registry())
+
+    assert validate_execution_plan(base, registry()) == ("collect", "summarise", "quality")
+
+
+def test_plan_validation_enforces_registered_agent_capabilities(session):
+    objective = make_objective(session)
+    plan = ExecutionPlan(
+        objective_id=objective.id,
+        steps=(PlanStep("collect", "qa-agent", "research.collect", {}),),
+    )
+    with pytest.raises(PlanningError, match="not authorised"):
+        validate_execution_plan(plan, registry())
+
+
+def test_plan_persists_revision_tasks_edges_and_outbox_events(session):
+    objective = make_objective(session)
+    plan = plan_for(objective.id)
+
+    record = persist_execution_plan(session, plan, registry())
+
+    assert record.revision == 1
+    assert record.status == "accepted"
+    assert len(record.plan["steps"]) == 3
+    tasks = session.scalars(
+        select(TaskRecord).where(TaskRecord.objective_id == objective.id)
+    ).all()
+    assert len(tasks) == 3
+    assert session.scalar(select(TaskDependencyRecord.id)) is not None
+    assert objective.status == "planned"
+    assert session.scalar(select(ObjectivePlanRecord.id)) == record.id
+
+
+def test_downstream_task_waits_for_independent_verification(session):
+    objective = make_objective(session)
+    record = persist_execution_plan(session, plan_for(objective.id), registry())
+    task_ids = {
+        item["step_id"]: item["task_id"] for item in record.plan["steps"]
+    }
+    now = datetime.now(UTC)
+
+    first_batch = claim_tasks(session, "worker-a", limit=10, now=now)
+    assert [str(task.id) for task in first_batch] == [task_ids["collect"]]
+    first = session.get(TaskRecord, task_ids["collect"])
+    first.status = "completed"
+    session.flush()
+
+    # A worker-reported completion is insufficient to unlock the next step.
+    assert claim_tasks(session, "worker-b", limit=10, now=now) == []
+
+    first.status = "verified"
+    session.flush()
+    second_batch = claim_tasks(session, "worker-b", limit=10, now=now)
+    assert [str(task.id) for task in second_batch] == [task_ids["summarise"]]
+
+
+def test_failed_prerequisite_terminally_fails_downstream_task(session):
+    objective = make_objective(session)
+    record = persist_execution_plan(session, plan_for(objective.id), registry())
+    task_ids = {item["step_id"]: item["task_id"] for item in record.plan["steps"]}
+    first = session.get(TaskRecord, task_ids["collect"])
+    first.status = "failed"
+    session.flush()
+
+    claimed = claim_tasks(session, "worker-a", limit=10)
+
+    assert claimed == []
+    downstream = session.get(TaskRecord, task_ids["summarise"])
+    final = session.get(TaskRecord, task_ids["quality"])
+    assert downstream.status == "failed"
+    assert downstream.error_code == "dependency_failed"
+    assert final.status == "accepted"
