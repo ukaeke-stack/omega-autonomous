@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
-from omega_autonomous.models import Base, ObjectiveRecord, TaskRecord
+from omega_autonomous.models import Base, ObjectiveRecord, OutboxEventRecord, TaskRecord
 from omega_autonomous.orchestrator import (
     AgentDefinition,
     AgentRegistry,
@@ -135,6 +135,10 @@ def test_plan_persists_revision_tasks_edges_and_outbox_events(session):
     assert session.scalar(select(TaskDependencyRecord.id)) is not None
     assert objective.status == "planned"
     assert session.scalar(select(ObjectivePlanRecord.id)) == record.id
+    events = session.scalars(select(OutboxEventRecord)).all()
+    assert sum(event.event_type == "task.planned" for event in events) == 3
+    assert sum(event.event_type == "objective.plan_accepted" for event in events) == 1
+    assert all(event.event_type != "task.accepted" for event in events)
 
 
 def test_downstream_task_waits_for_independent_verification(session):
