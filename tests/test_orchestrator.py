@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
 from omega_autonomous.models import Base, ObjectiveRecord, OutboxEventRecord, TaskRecord
@@ -12,6 +12,7 @@ from omega_autonomous.orchestrator import (
     AgentRegistry,
     ExecutionPlan,
     PlanStep,
+    Orchestrator,
     PlanningError,
     persist_execution_plan,
     validate_execution_plan,
@@ -190,3 +191,33 @@ def test_objective_plan_replacement_is_rejected_until_reconciliation_exists(sess
 
     with pytest.raises(PlanningError, match="replacement is not yet supported"):
         persist_execution_plan(session, plan, registry())
+
+
+
+def test_orchestrator_calls_planner_outside_persistence_and_commits_plan(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'orchestrator.sqlite'}")
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as session:
+        objective = make_objective(session)
+        objective_id = objective.id
+        session.commit()
+
+    class TestPlanner:
+        def build_plan(self, objective, _registry):
+            return plan_for(objective.id)
+
+    outcome = Orchestrator(factory, TestPlanner(), registry()).plan_objective(objective_id)
+
+    assert outcome.objective_id == objective_id
+    assert outcome.revision == 1
+    assert outcome.step_count == 3
+    with factory() as session:
+        assert session.get(ObjectivePlanRecord, outcome.plan_id) is not None
+        assert len(
+            session.scalars(
+                select(TaskRecord).where(TaskRecord.objective_id == objective_id)
+            ).all()
+        ) == 3
+    Base.metadata.drop_all(engine)
+    engine.dispose()
