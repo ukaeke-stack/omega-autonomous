@@ -41,6 +41,7 @@ class OutboxMessage:
     aggregate_id: str
     payload: Mapping[str, object]
     attempt: int
+    lease_generation: int
 
 
 class OutboxConsumer(Protocol):
@@ -136,6 +137,7 @@ class OutboxDispatcher:
             aggregate_id=event.aggregate_id,
             payload=OutboxDispatcher._freeze(event.payload),
             attempt=event.attempt_count,
+            lease_generation=event.lease_generation,
         )
 
     def dispatch_once(self) -> DispatchBatchResult:
@@ -159,7 +161,11 @@ class OutboxDispatcher:
             try:
                 with self.session_factory() as session:
                     renew_outbox_lease(
-                        session, message.id, self.lease_owner, lease_seconds=self.lease_seconds
+                        session,
+                        message.id,
+                        self.lease_owner,
+                        lease_generation=message.lease_generation,
+                        lease_seconds=self.lease_seconds,
                     )
                     session.commit()
             except OutboxError:
@@ -185,7 +191,12 @@ class OutboxDispatcher:
                 else:
                     try:
                         with self.session_factory() as session:
-                            mark_outbox_published(session, message.id, self.lease_owner)
+                            mark_outbox_published(
+                                session,
+                                message.id,
+                                self.lease_owner,
+                                lease_generation=message.lease_generation,
+                            )
                             session.commit()
                         published += 1
                     except OutboxError:
@@ -201,6 +212,7 @@ class OutboxDispatcher:
                         session,
                         message.id,
                         self.lease_owner,
+                        lease_generation=message.lease_generation,
                         error=error,
                         retryable=retryable,
                         base_backoff_seconds=self.base_backoff_seconds,

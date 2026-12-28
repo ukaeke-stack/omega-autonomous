@@ -31,7 +31,7 @@ registered in code.
 
 The worker currently claims tasks directly from PostgreSQL. The transactional
 outbox is persisted with task creation, but an outbox-to-broker dispatcher and
-consumer acknowledgement integration are not yet implemented.
+consumer acknowledgement integration are not yet implemented. Outbox dispatcher leases use monotonically increasing generations; every renewal, publish acknowledgement, and failure transition must present the generation captured at claim time. This fences stale executions even when a dispatcher identity is reused. Delivery remains at-least-once, so consumers must deduplicate with the stable `event_key`.
 
 Task execution is at-least-once in failure scenarios. A worker can perform an
 external operation and then lose its lease or crash before recording completion.
