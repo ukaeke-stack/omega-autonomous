@@ -116,7 +116,8 @@ class OutboxDispatcher:
     @staticmethod
     def _freeze(value: object) -> object:
         if isinstance(value, dict):
-            return MappingProxyType({key: OutboxDispatcher._freeze(item) for key, item in value.items()})
+            frozen = {key: OutboxDispatcher._freeze(item) for key, item in value.items()}
+            return MappingProxyType(frozen)
         if isinstance(value, list):
             return tuple(OutboxDispatcher._freeze(item) for item in value)
         return value
@@ -183,7 +184,9 @@ class OutboxDispatcher:
                         published += 1
                     except OutboxError:
                         lease_lost += 1
-                        logger.warning("Outbox lease lost before acknowledgement: %s", message.event_key)
+                        logger.warning(
+                            "Outbox lease lost before acknowledgement: %s", message.event_key
+                        )
                     continue
 
             try:
