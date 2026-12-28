@@ -62,7 +62,9 @@ class AgentDefinitionVersionRecord(Base):
     __table_args__ = (
         CheckConstraint("version > 0", name="ck_agent_definition_version_history_positive"),
         Index("ix_agent_definition_versions_agent", "agent_id", "version"),
-        UniqueConstraint("agent_id", "version", name="uq_agent_definition_versions_agent_version"),
+        UniqueConstraint(
+            "agent_id", "version", name="uq_agent_definition_versions_agent_version"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
