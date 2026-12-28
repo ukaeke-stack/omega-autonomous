@@ -38,6 +38,9 @@ class AgentDefinition:
     agent_id: str
     task_types: frozenset[str]
     enabled: bool = True
+    version: int = 1
+    max_concurrency: int = 1
+    max_attempts: int = 3
 
 
 class AgentRegistry:
@@ -66,6 +69,20 @@ class AgentRegistry:
             raise PlanningError("Agents must declare one or more valid task types")
         if not isinstance(agent.enabled, bool):
             raise PlanningError("Agent enabled flag must be boolean")
+        if isinstance(agent.version, bool) or not isinstance(agent.version, int) or agent.version < 1:
+            raise PlanningError("Agent version must be a positive integer")
+        if (
+            isinstance(agent.max_concurrency, bool)
+            or not isinstance(agent.max_concurrency, int)
+            or not 1 <= agent.max_concurrency <= 32
+        ):
+            raise PlanningError("Agent max_concurrency must be between 1 and 32")
+        if (
+            isinstance(agent.max_attempts, bool)
+            or not isinstance(agent.max_attempts, int)
+            or not 1 <= agent.max_attempts <= 10
+        ):
+            raise PlanningError("Agent max_attempts must be between 1 and 10")
         self._agents[agent.agent_id] = agent
 
     def get(self, agent_id: str) -> AgentDefinition | None:
