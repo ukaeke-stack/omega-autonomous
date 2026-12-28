@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from omega_autonomous.models import Base, OutboxEventRecord
 from omega_autonomous.outbox_dispatcher import (
