@@ -3,15 +3,16 @@
 All functions participate in the caller's SQLAlchemy transaction. The caller must
 commit or roll back, so task and audit/outbox writes can be made atomic.
 """
+
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
-
-from sqlalchemy import exists, not_, or_, select
-from sqlalchemy.orm import Session, aliased
 
 from omega_autonomous.dependency_models import TaskDependencyRecord
 from omega_autonomous.models import AuditEventRecord, TaskRecord
 from omega_autonomous.task_state import TaskStatus
+from sqlalchemy import exists, not_, or_, select
+from sqlalchemy.orm import Session, aliased
 
 
 class TaskQueueError(ValueError):
@@ -31,7 +32,11 @@ def _validate_worker(worker_id: str) -> None:
 
 
 def _validate_lease_generation(lease_generation: int) -> None:
-    if isinstance(lease_generation, bool) or not isinstance(lease_generation, int) or lease_generation < 1:
+    if (
+        isinstance(lease_generation, bool)
+        or not isinstance(lease_generation, int)
+        or lease_generation < 1
+    ):
         raise ValueError("lease_generation must be a positive integer")
 
 
@@ -73,6 +78,7 @@ def claim_tasks(
     limit: int = 1,
     lease_seconds: int = 60,
     now: datetime | None = None,
+    allowed_task_types: Sequence[str] | None = None,
 ) -> list[TaskRecord]:
     """Recover expired leases and atomically claim dependency-ready tasks.
 
@@ -87,15 +93,14 @@ def claim_tasks(
         raise ValueError("lease_seconds must be between 1 and 3600")
     current = _now(now)
 
-    expired = session.scalars(
-        select(TaskRecord)
-        .where(
-            TaskRecord.status == TaskStatus.EXECUTING.value,
-            TaskRecord.lease_expires_at.is_not(None),
-            TaskRecord.lease_expires_at <= current,
-        )
-        .with_for_update(skip_locked=True)
-    ).all()
+    expired_query = select(TaskRecord).where(
+        TaskRecord.status == TaskStatus.EXECUTING.value,
+        TaskRecord.lease_expires_at.is_not(None),
+        TaskRecord.lease_expires_at <= current,
+    )
+    if allowed_task_types is not None:
+        expired_query = expired_query.where(TaskRecord.task_type.in_(list(allowed_task_types)))
+    expired = session.scalars(expired_query.with_for_update(skip_locked=True)).all()
     for task in expired:
         if task.cancellation_requested_at is not None:
             task.status = TaskStatus.CANCELLED.value
@@ -125,14 +130,17 @@ def claim_tasks(
             {"recovery_action": task.status},
         )
 
-    expired_before_start = session.scalars(
-        select(TaskRecord)
-        .where(
-            TaskRecord.status == TaskStatus.ACCEPTED.value,
-            TaskRecord.deadline_at.is_not(None),
-            TaskRecord.deadline_at <= current,
+    expired_before_start_query = select(TaskRecord).where(
+        TaskRecord.status == TaskStatus.ACCEPTED.value,
+        TaskRecord.deadline_at.is_not(None),
+        TaskRecord.deadline_at <= current,
+    )
+    if allowed_task_types is not None:
+        expired_before_start_query = expired_before_start_query.where(
+            TaskRecord.task_type.in_(list(allowed_task_types))
         )
-        .with_for_update(skip_locked=True)
+    expired_before_start = session.scalars(
+        expired_before_start_query.with_for_update(skip_locked=True)
     ).all()
     for task in expired_before_start:
         task.status = TaskStatus.FAILED.value
@@ -143,7 +151,7 @@ def claim_tasks(
 
     while True:
         prerequisite = aliased(TaskRecord)
-        blocked = session.scalars(
+        blocked_query = (
             select(TaskRecord)
             .join(
                 TaskDependencyRecord,
@@ -155,12 +163,12 @@ def claim_tasks(
             )
             .where(
                 TaskRecord.status == TaskStatus.ACCEPTED.value,
-                prerequisite.status.in_(
-                    [TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]
-                ),
+                prerequisite.status.in_([TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]),
             )
-            .with_for_update(skip_locked=True)
-        ).unique().all()
+        )
+        if allowed_task_types is not None:
+            blocked_query = blocked_query.where(TaskRecord.task_type.in_(list(allowed_task_types)))
+        blocked = session.scalars(blocked_query.with_for_update(skip_locked=True)).unique().all()
         if not blocked:
             break
         for task in blocked:
@@ -215,7 +223,10 @@ def claim_tasks(
             "task.claimed",
             f"worker:{worker_id}",
             task,
-            {"lease_expires_at": lease_expiry.isoformat(), "lease_generation": task.lease_generation},
+            {
+                "lease_expires_at": lease_expiry.isoformat(),
+                "lease_generation": task.lease_generation,
+            },
         )
     session.flush()
     return list(ready)
@@ -417,7 +428,10 @@ def fail_task(
         "task.retry_scheduled" if retry_allowed else "task.failed",
         f"worker:{worker_id}",
         task,
-        {"error_code": error_code, "available_at": task.available_at.isoformat() if retry_allowed else None},
+        {
+            "error_code": error_code,
+            "available_at": task.available_at.isoformat() if retry_allowed else None,
+        },
     )
     session.flush()
     return task

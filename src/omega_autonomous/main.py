@@ -3,20 +3,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
 from omega_autonomous.auth import require_api_key
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
-from omega_autonomous.domain import (
-    ObjectiveCreate,
-    ObjectiveRead,
-    ObjectiveStatus,
-    TaskCreate,
-    TaskRead,
-)
 from omega_autonomous.models import (
     AuditEventRecord,
     ObjectiveRecord,
@@ -25,6 +14,28 @@ from omega_autonomous.models import (
 )
 from omega_autonomous.policy import evaluate_action
 from omega_autonomous.task_state import TaskStatus
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from omega_autonomous.domain import (
+    ObjectiveCreate,
+    ObjectiveRead,
+    ObjectiveStatus,
+    TaskCreate,
+    TaskRead,
+    WorkerIdentityCreate,
+    WorkerIdentityIssued,
+    WorkerIdentityRead,
+)
+from omega_autonomous.worker_identity import (
+    WorkerIdentityConflict,
+    WorkerIdentityNotFound,
+    list_worker_identities,
+    register_worker_identity,
+    revoke_worker_identity,
+    rotate_worker_token,
+)
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
 
@@ -99,7 +110,6 @@ def policy_evaluate(
 ) -> dict[str, str]:
     decision = evaluate_action(action, spending_enabled=settings.spending_enabled)
     return {"action": action, "decision": decision.value}
-
 
 
 @app.post(
@@ -243,3 +253,87 @@ def cancel_task(
     db.commit()
     db.refresh(task)
     return task
+
+
+@app.post(
+    "/v1/workers",
+    response_model=WorkerIdentityIssued,
+    status_code=status.HTTP_201_CREATED,
+    tags=["workers"],
+    dependencies=[Depends(require_api_key)],
+)
+def create_worker_identity(
+    payload: WorkerIdentityCreate,
+    db: Annotated[Session, Depends(get_db)],
+) -> WorkerIdentityIssued:
+    """Issue a one-time credential for a least-privilege worker identity."""
+    try:
+        record, token = register_worker_identity(
+            db,
+            worker_id=payload.worker_id,
+            allowed_task_types=payload.allowed_task_types,
+            max_concurrency=payload.max_concurrency,
+            actor_id="api-service",
+        )
+        db.commit()
+    except WorkerIdentityConflict as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Worker identity already exists") from exc
+    return WorkerIdentityIssued(
+        **WorkerIdentityRead.model_validate(record).model_dump(), token=token
+    )
+
+
+@app.get(
+    "/v1/workers",
+    response_model=list[WorkerIdentityRead],
+    tags=["workers"],
+    dependencies=[Depends(require_api_key)],
+)
+def get_worker_identities(
+    db: Annotated[Session, Depends(get_db)],
+) -> list[WorkerIdentityRead]:
+    return [WorkerIdentityRead.model_validate(item) for item in list_worker_identities(db)]
+
+
+@app.post(
+    "/v1/workers/{worker_id}/revoke",
+    response_model=WorkerIdentityRead,
+    tags=["workers"],
+    dependencies=[Depends(require_api_key)],
+)
+def revoke_worker(worker_id: str, db: Annotated[Session, Depends(get_db)]) -> WorkerIdentityRead:
+    try:
+        record = revoke_worker_identity(db, worker_id, actor_id="api-service")
+        db.commit()
+    except WorkerIdentityNotFound as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return WorkerIdentityRead.model_validate(record)
+
+
+@app.post(
+    "/v1/workers/{worker_id}/rotate-token",
+    response_model=WorkerIdentityIssued,
+    tags=["workers"],
+    dependencies=[Depends(require_api_key)],
+)
+def rotate_worker_credential(
+    worker_id: str, db: Annotated[Session, Depends(get_db)]
+) -> WorkerIdentityIssued:
+    """Rotate an active worker token; the previous token is invalidated immediately."""
+    try:
+        record, token = rotate_worker_token(db, worker_id, actor_id="api-service")
+        db.commit()
+    except WorkerIdentityNotFound as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return WorkerIdentityIssued(
+        **WorkerIdentityRead.model_validate(record).model_dump(), token=token
+    )

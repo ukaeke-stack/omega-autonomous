@@ -103,3 +103,15 @@ Each dispatcher instance uses a process-unique lease-owner token rather than the
 Consumers must be idempotent by `event_key`. A consumer can commit its work and the dispatcher can crash before recording the acknowledgement; that event will be delivered again after lease recovery. This is at-least-once delivery, not exactly-once. Consumers should keep their deduplication record in the same transaction as their own side effect whenever possible. Keep consumer execution bounded by the configured lease duration; long-running work should be converted into a durable task rather than holding an outbox lease indefinitely.
 
 The dispatcher has no default consumer and intentionally cannot publish to an imaginary broker. Deployments must register concrete consumers in the application process. An empty registry will terminally fail unhandled event types rather than mark them delivered.
+
+
+## Authenticated worker setup
+
+1. An administrator creates a worker with `POST /v1/workers`, supplying a unique lowercase `worker_id`, explicit `allowed_task_types`, and `max_concurrency` (1-32). The response contains a random token exactly once.
+2. Store the token in the deployment secret manager and inject it as `OMEGA_WORKER_TOKEN`; inject the matching ID as `OMEGA_WORKER_ID`. Do not pass the token on the command line.
+3. Start the worker with the usual concurrency and lease settings. Startup claims are rejected if the credential is unknown, incorrect or revoked, or if configured concurrency exceeds the registered cap.
+4. Revoke with `POST /v1/workers/{worker_id}/revoke`. The worker checks its identity during heartbeats and before state mutations. In-flight handlers must cooperate with cancellation; revoked work is not force-killed and its lease is recovered after expiry.
+
+A worker can only claim the task types stored on its identity. A handler must also be explicitly registered in that worker process. The intersection of both allowlists determines executable task types.
+
+Token rotation: call `POST /v1/workers/{worker_id}/rotate-token`, then update the deployment secret with the newly returned token. The previous token is invalid immediately. Provision a separate worker identity for each process; the concurrency limit is per process.

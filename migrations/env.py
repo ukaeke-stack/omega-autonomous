@@ -1,14 +1,15 @@
 from logging.config import fileConfig
 
 from alembic import context
+from omega_autonomous.config import settings
+from omega_autonomous.models import Base
 from sqlalchemy import engine_from_config, pool
 
 from omega_autonomous import (
     agent_models,  # noqa: F401
     dependency_models,  # noqa: F401
+    worker_models,  # noqa: F401
 )
-from omega_autonomous.config import settings
-from omega_autonomous.models import Base
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
