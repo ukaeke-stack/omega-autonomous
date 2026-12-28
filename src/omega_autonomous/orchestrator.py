@@ -40,12 +40,23 @@ class AgentRegistry:
             self.register(agent)
 
     def register(self, agent: AgentDefinition) -> None:
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", agent.agent_id):
+        if not isinstance(agent.agent_id, str) or not re.fullmatch(
+            r"[a-z][a-z0-9_-]{0,63}", agent.agent_id
+        ):
             raise PlanningError("agent_id must be a lowercase stable identifier")
         if agent.agent_id in self._agents:
             raise PlanningError(f"Agent '{agent.agent_id}' is already registered")
-        if not agent.task_types or any(not _TASK_TYPE.fullmatch(item) for item in agent.task_types):
+        if (
+            not isinstance(agent.task_types, (set, frozenset, tuple, list))
+            or not agent.task_types
+            or any(
+                not isinstance(item, str) or not _TASK_TYPE.fullmatch(item)
+                for item in agent.task_types
+            )
+        ):
             raise PlanningError("Agents must declare one or more valid task types")
+        if not isinstance(agent.enabled, bool):
+            raise PlanningError("Agent enabled flag must be boolean")
         self._agents[agent.agent_id] = agent
 
     def get(self, agent_id: str) -> AgentDefinition | None:
@@ -74,19 +85,28 @@ class ExecutionPlan:
 
 
 def validate_execution_plan(plan: ExecutionPlan, registry: AgentRegistry) -> tuple[str, ...]:
-    if not plan.steps:
+    if not isinstance(plan.steps, (tuple, list)) or not plan.steps:
         raise PlanningError("An execution plan must contain at least one step")
-    if not plan.planner_id or len(plan.planner_id) > 200 or plan.planner_id.strip() != plan.planner_id:
+    if (
+        not isinstance(plan.planner_id, str)
+        or not plan.planner_id
+        or len(plan.planner_id) > 200
+        or plan.planner_id.strip() != plan.planner_id
+    ):
         raise PlanningError("planner_id must contain 1-200 non-whitespace-padded characters")
 
     by_id: dict[str, PlanStep] = {}
     for step in plan.steps:
-        if not _STEP_ID.fullmatch(step.step_id):
+        if not isinstance(step, PlanStep):
+            raise PlanningError("Every plan step must be a PlanStep")
+        if not isinstance(step.step_id, str) or not _STEP_ID.fullmatch(step.step_id):
             raise PlanningError(f"Invalid step_id '{step.step_id}'")
         if step.step_id in by_id:
             raise PlanningError(f"Duplicate step_id '{step.step_id}'")
-        if not _TASK_TYPE.fullmatch(step.task_type):
+        if not isinstance(step.task_type, str) or not _TASK_TYPE.fullmatch(step.task_type):
             raise PlanningError(f"Invalid task_type for step '{step.step_id}'")
+        if not isinstance(step.agent_id, str):
+            raise PlanningError(f"Invalid agent_id for step '{step.step_id}'")
         agent = registry.get(step.agent_id)
         if agent is None or not agent.enabled:
             raise PlanningError(f"Agent '{step.agent_id}' is not registered and enabled")
@@ -100,6 +120,10 @@ def validate_execution_plan(plan: ExecutionPlan, registry: AgentRegistry) -> tup
             json.dumps(step.payload, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise PlanningError(f"Payload for step '{step.step_id}' is not valid JSON") from exc
+        if not isinstance(step.depends_on, (tuple, list)) or any(
+            not isinstance(item, str) for item in step.depends_on
+        ):
+            raise PlanningError(f"Dependencies for step '{step.step_id}' must be step IDs")
         if len(set(step.depends_on)) != len(step.depends_on):
             raise PlanningError(f"Step '{step.step_id}' contains duplicate dependencies")
         by_id[step.step_id] = step
