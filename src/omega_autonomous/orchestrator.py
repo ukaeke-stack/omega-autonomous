@@ -154,12 +154,15 @@ def persist_execution_plan(
         raise PlanningError("Objective does not exist")
 
     existing = session.scalar(
-        select(ObjectivePlanRecord)
-        .where(ObjectivePlanRecord.objective_id == plan.objective_id)
-        .order_by(ObjectivePlanRecord.revision.desc())
-        .limit(1)
+        select(ObjectivePlanRecord.id).where(
+            ObjectivePlanRecord.objective_id == plan.objective_id
+        )
     )
-    revision = 1 if existing is None else existing.revision + 1
+    if existing is not None:
+        raise PlanningError(
+            "Objective already has a persisted plan; plan replacement is not yet supported"
+        )
+    revision = 1
     step_by_id = {step.step_id: step for step in plan.steps}
     task_ids = {step_id: uuid4() for step_id in order}
     plan_payload = {
