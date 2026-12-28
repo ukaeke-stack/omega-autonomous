@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, delete, update
+from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -142,9 +142,11 @@ def test_postgres_agent_definition_versions_reject_update_and_delete(postgres_en
             actor_id="postgres-ci",
         )
         session.commit()
-        version_id = session.query(AgentDefinitionVersionRecord).filter_by(
-            agent_id=agent_id
-        ).one().id
+        version_id = session.scalar(
+            select(AgentDefinitionVersionRecord.id).where(
+                AgentDefinitionVersionRecord.agent_id == agent_id
+            )
+        )
 
     with Session(postgres_engine) as session:
         with pytest.raises(DBAPIError):
