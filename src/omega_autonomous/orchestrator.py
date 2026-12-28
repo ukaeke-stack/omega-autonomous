@@ -69,7 +69,11 @@ class AgentRegistry:
             raise PlanningError("Agents must declare one or more valid task types")
         if not isinstance(agent.enabled, bool):
             raise PlanningError("Agent enabled flag must be boolean")
-        if isinstance(agent.version, bool) or not isinstance(agent.version, int) or agent.version < 1:
+        if (
+            isinstance(agent.version, bool)
+            or not isinstance(agent.version, int)
+            or agent.version < 1
+        ):
             raise PlanningError("Agent version must be a positive integer")
         if (
             isinstance(agent.max_concurrency, bool)
