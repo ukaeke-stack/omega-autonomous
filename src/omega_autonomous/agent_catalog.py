@@ -74,7 +74,9 @@ def _validate_definition(
         values = list(task_types)
     except TypeError as exc:
         raise AgentCatalogError("task_types must be iterable") from exc
-    if not values or any(not isinstance(item, str) or not _TASK_TYPE.fullmatch(item) for item in values):
+    if not values or any(
+        not isinstance(item, str) or not _TASK_TYPE.fullmatch(item) for item in values
+    ):
         raise AgentCatalogError("task_types must contain valid lowercase task type identifiers")
     if len(values) != len(set(values)):
         raise AgentCatalogError("task_types must not contain duplicates")
@@ -163,7 +165,11 @@ def update_agent(
 ) -> AgentDefinitionRecord:
     """Replace a definition using optimistic version fencing and an audit event."""
     _validate_text(actor_id, "actor_id", 200)
-    if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
+    if (
+        isinstance(expected_version, bool)
+        or not isinstance(expected_version, int)
+        or expected_version < 1
+    ):
         raise AgentCatalogError("expected_version must be a positive integer")
     types = _validate_definition(
         agent_id=agent_id,
