@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from typing import Protocol
 
 from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
 from omega_autonomous.models import AuditEventRecord, ObjectiveRecord, OutboxEventRecord, TaskRecord
@@ -292,3 +294,55 @@ def persist_execution_plan(
     )
     session.flush()
     return record
+
+
+
+class ObjectivePlanner(Protocol):
+    """Pure planning adapter; model calls must not persist or execute side effects."""
+
+    def build_plan(
+        self, objective: ObjectiveRecord, registry: AgentRegistry
+    ) -> ExecutionPlan: ...
+
+
+@dataclass(frozen=True)
+class PlanOutcome:
+    objective_id: UUID
+    plan_id: UUID
+    revision: int
+    step_count: int
+
+
+class Orchestrator:
+    """Coordinate planning and atomically persist a validated execution graph."""
+
+    def __init__(
+        self,
+        session_factory: Callable[[], Session],
+        planner: ObjectivePlanner,
+        registry: AgentRegistry,
+    ) -> None:
+        self.session_factory = session_factory
+        self.planner = planner
+        self.registry = registry
+
+    def plan_objective(self, objective_id: UUID) -> PlanOutcome:
+        # Do not hold a database transaction open while a planner/model works.
+        with self.session_factory() as session:
+            objective = session.get(ObjectiveRecord, objective_id)
+            if objective is None:
+                raise PlanningError("Objective does not exist")
+
+        plan = self.planner.build_plan(objective, self.registry)
+        if not isinstance(plan, ExecutionPlan) or plan.objective_id != objective_id:
+            raise PlanningError("Planner returned a plan for a different objective")
+
+        with self.session_factory() as session:
+            record = persist_execution_plan(session, plan, self.registry)
+            session.commit()
+            return PlanOutcome(
+                objective_id=objective_id,
+                plan_id=record.id,
+                revision=record.revision,
+                step_count=len(plan.steps),
+            )
