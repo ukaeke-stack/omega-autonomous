@@ -14,7 +14,10 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from omega_autonomous.agent_models import AgentDefinitionRecord
+from omega_autonomous.agent_models import (
+    AgentDefinitionRecord,
+    AgentDefinitionVersionRecord,
+)
 from omega_autonomous.models import AuditEventRecord
 from omega_autonomous.orchestrator import AgentDefinition, AgentRegistry
 
@@ -83,6 +86,32 @@ def _validate_definition(
     return sorted(values)
 
 
+
+def _record_definition_version(
+    session: Session,
+    record: AgentDefinitionRecord,
+    *,
+    actor_id: str,
+    created_at: datetime,
+) -> AgentDefinitionVersionRecord:
+    """Persist a complete snapshot for the current definition version."""
+    snapshot = AgentDefinitionVersionRecord(
+        agent_id=record.agent_id,
+        version=record.version,
+        display_name=record.display_name,
+        description=record.description,
+        enabled=record.enabled,
+        task_types=list(record.task_types),
+        max_concurrency=record.max_concurrency,
+        max_attempts=record.max_attempts,
+        actor_id=actor_id,
+        created_at=created_at,
+    )
+    session.add(snapshot)
+    session.flush()
+    return snapshot
+
+
 def register_agent(
     session: Session,
     *,
@@ -129,6 +158,7 @@ def register_agent(
     )
     session.add(record)
     session.flush()
+    _record_definition_version(session, record, actor_id=actor_id, created_at=current)
     session.add(
         AuditEventRecord(
             event_type="agent.registered",
@@ -210,6 +240,7 @@ def update_agent(
     record.max_attempts = max_attempts
     record.version += 1
     record.updated_at = current
+    _record_definition_version(session, record, actor_id=actor_id, created_at=current)
     session.add(
         AuditEventRecord(
             event_type="agent.definition_updated",
@@ -261,4 +292,18 @@ def load_agent_registry(session: Session) -> AgentRegistry:
             )
             for record in records
         )
+    )
+
+
+def list_agent_versions(
+    session: Session,
+    agent_id: str,
+) -> list[AgentDefinitionVersionRecord]:
+    """Return definition snapshots in ascending version order."""
+    return list(
+        session.scalars(
+            select(AgentDefinitionVersionRecord)
+            .where(AgentDefinitionVersionRecord.agent_id == agent_id)
+            .order_by(AgentDefinitionVersionRecord.version)
+        ).all()
     )
