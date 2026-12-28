@@ -30,6 +30,15 @@ def _validate_dispatcher(dispatcher_id: str) -> None:
         raise ValueError("dispatcher_id must contain 1-200 non-whitespace-padded characters")
 
 
+def _validate_lease_generation(lease_generation: int) -> None:
+    if (
+        isinstance(lease_generation, bool)
+        or not isinstance(lease_generation, int)
+        or lease_generation < 1
+    ):
+        raise ValueError("lease_generation must be a positive integer")
+
+
 def _audit(
     session: Session,
     event_type: str,
@@ -102,6 +111,7 @@ def claim_outbox_events(
     for event in ready:
         event.status = "leased"
         event.attempt_count += 1
+        event.lease_generation += 1
         event.lease_owner = dispatcher_id
         event.lease_expires_at = expiry
         event.updated_at = current
@@ -110,7 +120,11 @@ def claim_outbox_events(
             "outbox.claimed",
             dispatcher_id,
             event,
-            {"lease_expires_at": expiry.isoformat(), "event_key": event.event_key},
+            {
+                "lease_expires_at": expiry.isoformat(),
+                "event_key": event.event_key,
+                "lease_generation": event.lease_generation,
+            },
         )
     session.flush()
     return list(ready)
@@ -121,10 +135,12 @@ def renew_outbox_lease(
     event_id: UUID,
     dispatcher_id: str,
     *,
+    lease_generation: int,
     lease_seconds: int = 60,
     now: datetime | None = None,
 ) -> OutboxEventRecord:
     _validate_dispatcher(dispatcher_id)
+    _validate_lease_generation(lease_generation)
     if not 1 <= lease_seconds <= 3600:
         raise ValueError("lease_seconds must be between 1 and 3600")
     current = _now(now)
@@ -134,6 +150,7 @@ def renew_outbox_lease(
             OutboxEventRecord.id == event_id,
             OutboxEventRecord.status == "leased",
             OutboxEventRecord.lease_owner == dispatcher_id,
+            OutboxEventRecord.lease_generation == lease_generation,
             OutboxEventRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -147,7 +164,10 @@ def renew_outbox_lease(
         "outbox.lease_renewed",
         dispatcher_id,
         event,
-        {"lease_expires_at": event.lease_expires_at.isoformat()},
+        {
+            "lease_expires_at": event.lease_expires_at.isoformat(),
+            "lease_generation": lease_generation,
+        },
     )
     session.flush()
     return event
@@ -158,9 +178,11 @@ def mark_outbox_published(
     event_id: UUID,
     dispatcher_id: str,
     *,
+    lease_generation: int,
     now: datetime | None = None,
 ) -> OutboxEventRecord:
     _validate_dispatcher(dispatcher_id)
+    _validate_lease_generation(lease_generation)
     current = _now(now)
     event = session.scalar(
         select(OutboxEventRecord)
@@ -168,6 +190,7 @@ def mark_outbox_published(
             OutboxEventRecord.id == event_id,
             OutboxEventRecord.status == "leased",
             OutboxEventRecord.lease_owner == dispatcher_id,
+            OutboxEventRecord.lease_generation == lease_generation,
             OutboxEventRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -180,7 +203,13 @@ def mark_outbox_published(
     event.lease_expires_at = None
     event.last_error = None
     event.updated_at = current
-    _audit(session, "outbox.published", dispatcher_id, event, {"event_key": event.event_key})
+    _audit(
+        session,
+        "outbox.published",
+        dispatcher_id,
+        event,
+        {"event_key": event.event_key, "lease_generation": lease_generation},
+    )
     session.flush()
     return event
 
@@ -190,6 +219,7 @@ def fail_outbox_event(
     event_id: UUID,
     dispatcher_id: str,
     *,
+    lease_generation: int,
     error: str,
     base_backoff_seconds: int = 5,
     max_backoff_seconds: int = 300,
@@ -197,6 +227,7 @@ def fail_outbox_event(
     now: datetime | None = None,
 ) -> OutboxEventRecord:
     _validate_dispatcher(dispatcher_id)
+    _validate_lease_generation(lease_generation)
     if not error or len(error) > 4000:
         raise ValueError("error must contain 1-4000 characters")
     if base_backoff_seconds < 1 or max_backoff_seconds < base_backoff_seconds:
@@ -208,6 +239,7 @@ def fail_outbox_event(
             OutboxEventRecord.id == event_id,
             OutboxEventRecord.status == "leased",
             OutboxEventRecord.lease_owner == dispatcher_id,
+            OutboxEventRecord.lease_generation == lease_generation,
             OutboxEventRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -234,7 +266,11 @@ def fail_outbox_event(
         "outbox.retry_scheduled" if retry else "outbox.failed",
         dispatcher_id,
         event,
-        {"error": error, "available_at": event.available_at.isoformat() if retry else None},
+        {
+            "error": error,
+            "available_at": event.available_at.isoformat() if retry else None,
+            "lease_generation": lease_generation,
+        },
     )
     session.flush()
     return event
