@@ -71,7 +71,7 @@ def claim_outbox_events(
             OutboxEventRecord.lease_expires_at.is_not(None),
             OutboxEventRecord.lease_expires_at <= current,
         )
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True, of=OutboxEventRecord)
     ).all()
     for event in expired:
         if event.attempt_count >= event.max_attempts:
@@ -95,7 +95,7 @@ def claim_outbox_events(
         )
         .order_by(OutboxEventRecord.created_at, OutboxEventRecord.id)
         .limit(limit)
-        .with_for_update(skip_locked=True)
+        .with_for_update(skip_locked=True, of=OutboxEventRecord)
     ).all()
 
     expiry = current + timedelta(seconds=lease_seconds)
@@ -193,6 +193,7 @@ def fail_outbox_event(
     error: str,
     base_backoff_seconds: int = 5,
     max_backoff_seconds: int = 300,
+    retryable: bool = True,
     now: datetime | None = None,
 ) -> OutboxEventRecord:
     _validate_dispatcher(dispatcher_id)
@@ -215,7 +216,7 @@ def fail_outbox_event(
         raise OutboxError("Outbox lease is missing, expired, or owned by another dispatcher")
 
     event.last_error = error
-    retry = event.attempt_count < event.max_attempts
+    retry = retryable and event.attempt_count < event.max_attempts
     if retry:
         delay = min(
             base_backoff_seconds * (2 ** max(event.attempt_count - 1, 0)),

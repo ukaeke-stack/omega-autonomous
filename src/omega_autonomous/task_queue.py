@@ -6,9 +6,10 @@ commit or roll back, so task and audit/outbox writes can be made atomic.
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, not_, or_, select
+from sqlalchemy.orm import Session, aliased
 
+from omega_autonomous.dependency_models import TaskDependencyRecord
 from omega_autonomous.models import AuditEventRecord, TaskRecord
 from omega_autonomous.task_state import TaskStatus
 
@@ -27,6 +28,11 @@ def _now(value: datetime | None) -> datetime:
 def _validate_worker(worker_id: str) -> None:
     if not worker_id or len(worker_id) > 200 or worker_id.strip() != worker_id:
         raise ValueError("worker_id must contain 1-200 non-whitespace-padded characters")
+
+
+def _validate_lease_generation(lease_generation: int) -> None:
+    if isinstance(lease_generation, bool) or not isinstance(lease_generation, int) or lease_generation < 1:
+        raise ValueError("lease_generation must be a positive integer")
 
 
 def _record_event(
@@ -68,11 +74,11 @@ def claim_tasks(
     lease_seconds: int = 60,
     now: datetime | None = None,
 ) -> list[TaskRecord]:
-    """Recover expired leases and atomically claim ready tasks.
+    """Recover expired leases and atomically claim dependency-ready tasks.
 
-    PostgreSQL workers use SELECT FOR UPDATE SKIP LOCKED to avoid claiming the
-    same task. These functions do not commit; transaction ownership stays with
-    the caller.
+    A dependent task is eligible only when every prerequisite is independently
+    verified. Failed/cancelled prerequisites terminally fail downstream tasks.
+    PostgreSQL uses SELECT FOR UPDATE SKIP LOCKED to avoid duplicate claims.
     """
     _validate_worker(worker_id)
     if not 1 <= limit <= 100:
@@ -135,6 +141,53 @@ def claim_tasks(
         task.updated_at = current
         _record_event(session, "task.deadline_exceeded", "task-queue", task)
 
+    while True:
+        prerequisite = aliased(TaskRecord)
+        blocked = session.scalars(
+            select(TaskRecord)
+            .join(
+                TaskDependencyRecord,
+                TaskDependencyRecord.dependent_task_id == TaskRecord.id,
+            )
+            .join(
+                prerequisite,
+                prerequisite.id == TaskDependencyRecord.prerequisite_task_id,
+            )
+            .where(
+                TaskRecord.status == TaskStatus.ACCEPTED.value,
+                prerequisite.status.in_(
+                    [TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]
+                ),
+            )
+            .with_for_update(skip_locked=True)
+        ).unique().all()
+        if not blocked:
+            break
+        for task in blocked:
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "dependency_failed"
+            task.error_message = "A prerequisite task failed or was cancelled"
+            task.updated_at = current
+            _record_event(
+                session,
+                "task.dependency_failed",
+                "task-queue",
+                task,
+            )
+        session.flush()
+
+    prerequisite = aliased(TaskRecord)
+    dependency_pending = exists(
+        select(TaskDependencyRecord.id)
+        .join(
+            prerequisite,
+            prerequisite.id == TaskDependencyRecord.prerequisite_task_id,
+        )
+        .where(
+            TaskDependencyRecord.dependent_task_id == TaskRecord.id,
+            prerequisite.status != TaskStatus.VERIFIED.value,
+        )
+    )
     ready = session.scalars(
         select(TaskRecord)
         .where(
@@ -142,6 +195,7 @@ def claim_tasks(
             TaskRecord.available_at <= current,
             or_(TaskRecord.deadline_at.is_(None), TaskRecord.deadline_at > current),
             TaskRecord.attempt_count < TaskRecord.max_attempts,
+            not_(dependency_pending),
         )
         .order_by(TaskRecord.created_at, TaskRecord.id)
         .limit(limit)
@@ -152,6 +206,7 @@ def claim_tasks(
     for task in ready:
         task.status = TaskStatus.EXECUTING.value
         task.attempt_count += 1
+        task.lease_generation += 1
         task.lease_owner = worker_id
         task.lease_expires_at = lease_expiry
         task.updated_at = current
@@ -160,7 +215,7 @@ def claim_tasks(
             "task.claimed",
             f"worker:{worker_id}",
             task,
-            {"lease_expires_at": lease_expiry.isoformat()},
+            {"lease_expires_at": lease_expiry.isoformat(), "lease_generation": task.lease_generation},
         )
     session.flush()
     return list(ready)
@@ -171,10 +226,12 @@ def renew_lease(
     task_id: UUID,
     worker_id: str,
     *,
+    lease_generation: int,
     lease_seconds: int = 60,
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     if not 1 <= lease_seconds <= 3600:
         raise ValueError("lease_seconds must be between 1 and 3600")
     current = _now(now)
@@ -184,6 +241,7 @@ def renew_lease(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -209,9 +267,11 @@ def complete_task(
     worker_id: str,
     result: dict,
     *,
+    lease_generation: int,
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     current = _now(now)
     task = session.scalar(
         select(TaskRecord)
@@ -219,6 +279,7 @@ def complete_task(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
         )
         .with_for_update()
@@ -255,10 +316,12 @@ def acknowledge_task_cancellation(
     task_id: UUID,
     worker_id: str,
     *,
+    lease_generation: int,
     now: datetime | None = None,
 ) -> TaskRecord:
     """Confirm cooperative cancellation for a currently leased task."""
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     current = _now(now)
     task = session.scalar(
         select(TaskRecord)
@@ -266,6 +329,7 @@ def acknowledge_task_cancellation(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
             TaskRecord.cancellation_requested_at.is_not(None),
         )
@@ -289,6 +353,7 @@ def fail_task(
     task_id: UUID,
     worker_id: str,
     *,
+    lease_generation: int,
     error_code: str,
     error_message: str,
     base_backoff_seconds: int = 5,
@@ -297,6 +362,7 @@ def fail_task(
     now: datetime | None = None,
 ) -> TaskRecord:
     _validate_worker(worker_id)
+    _validate_lease_generation(lease_generation)
     if not error_code or len(error_code) > 100:
         raise ValueError("error_code must contain 1-100 characters")
     if not error_message or len(error_message) > 4000:
@@ -310,6 +376,7 @@ def fail_task(
             TaskRecord.id == task_id,
             TaskRecord.status == TaskStatus.EXECUTING.value,
             TaskRecord.lease_owner == worker_id,
+            TaskRecord.lease_generation == lease_generation,
             TaskRecord.lease_expires_at > current,
         )
         .with_for_update()

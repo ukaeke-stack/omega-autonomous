@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -80,6 +81,7 @@ class TaskRecord(Base):
     )
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_owner: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    lease_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancellation_requested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -136,6 +138,42 @@ class OutboxEventRecord(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+
+
+class ActionRecord(Base):
+    """Durable record of one intended external side effect."""
+
+    __tablename__ = "actions"
+    __table_args__ = (
+        UniqueConstraint("task_id", "action_key", name="uq_actions_task_action_key"),
+        CheckConstraint(
+            "status IN ('prepared', 'executing', 'completed', 'failed', 'unknown')",
+            name="ck_actions_status",
+        ),
+        Index("ix_actions_task_status", "task_id", "status"),
+        Index("ix_actions_recovery", "status", "updated_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    task_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("tasks.id", ondelete="RESTRICT"), nullable=False
+    )
+    action_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    provider: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    provider_idempotency_key: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="prepared")
+    lease_owner: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    lease_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    outcome: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
 
 
 class VerificationRecord(Base):

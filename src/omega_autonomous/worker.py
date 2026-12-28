@@ -53,6 +53,7 @@ class TaskContext:
     task_type: str
     payload: dict
     deadline_at: datetime | None
+    lease_generation: int
     _cancellation_event: Event = field(repr=False, compare=False)
 
     @property
@@ -146,7 +147,7 @@ class WorkerRuntime:
         self.lease_seconds = lease_seconds
         self.heartbeat_interval_seconds = heartbeat_interval
 
-    def _claim(self, limit: int) -> list[UUID]:
+    def _claim(self, limit: int) -> list[tuple[UUID, int]]:
         with self.session_factory() as session:
             tasks = claim_tasks(
                 session,
@@ -154,15 +155,15 @@ class WorkerRuntime:
                 limit=limit,
                 lease_seconds=self.lease_seconds,
             )
-            task_ids = [task.id for task in tasks]
+            claimed = [(task.id, task.lease_generation) for task in tasks]
             session.commit()
-            return task_ids
+            return claimed
 
     def run_once(self, *, limit: int | None = None) -> int:
         """Claim and execute one batch synchronously; useful for smoke tests."""
         task_ids = self._claim(limit or self.concurrency)
-        for task_id in task_ids:
-            self._execute(task_id)
+        for task_id, lease_generation in task_ids:
+            self._execute(task_id, lease_generation)
         return len(task_ids)
 
     def run_forever(self, stop_event: Event) -> None:
@@ -182,15 +183,15 @@ class WorkerRuntime:
                     active.remove(future)
 
                 available = self.concurrency - len(active)
-                claimed: list[UUID] = []
+                claimed: list[tuple[UUID, int]] = []
                 if available > 0:
                     try:
                         claimed = self._claim(available)
                     except Exception:
                         logger.exception("Unable to claim tasks; polling will resume")
 
-                    for task_id in claimed:
-                        active.add(executor.submit(self._execute, task_id))
+                    for task_id, lease_generation in claimed:
+                        active.add(executor.submit(self._execute, task_id, lease_generation))
 
                 if not claimed:
                     stop_event.wait(self.poll_interval_seconds)
@@ -202,13 +203,14 @@ class WorkerRuntime:
                 except Exception:
                     logger.exception("Worker execution failed during shutdown")
 
-    def _execute(self, task_id: UUID) -> None:
+    def _execute(self, task_id: UUID, lease_generation: int) -> None:
         with self.session_factory() as session:
             task = session.get(TaskRecord, task_id)
             if (
                 task is None
                 or task.status != "executing"
                 or task.lease_owner != self.worker_id
+                or task.lease_generation != lease_generation
             ):
                 logger.warning("Task %s is no longer leased to this worker", task_id)
                 return
@@ -220,6 +222,7 @@ class WorkerRuntime:
         if handler is None:
             self._fail_without_retry(
                 task_id,
+                lease_generation,
                 "handler_not_registered",
                 f"No handler is registered for task type '{task_type}'",
             )
@@ -233,12 +236,13 @@ class WorkerRuntime:
             task_type=task_type,
             payload=payload,
             deadline_at=deadline_at,
+            lease_generation=lease_generation,
             _cancellation_event=cancellation_event,
         )
 
         heartbeat = Thread(
             target=self._heartbeat,
-            args=(task_id, cancellation_event, lease_lost_event, heartbeat_stop),
+            args=(task_id, lease_generation, cancellation_event, lease_lost_event, heartbeat_stop),
             name=f"omega-heartbeat-{task_id}",
             daemon=True,
         )
@@ -253,9 +257,9 @@ class WorkerRuntime:
 
             with self.session_factory() as session:
                 if cancellation_event.is_set():
-                    acknowledge_task_cancellation(session, task_id, self.worker_id)
+                    acknowledge_task_cancellation(session, task_id, self.worker_id, lease_generation=lease_generation)
                 else:
-                    complete_task(session, task_id, self.worker_id, result)
+                    complete_task(session, task_id, self.worker_id, result, lease_generation=lease_generation)
                 session.commit()
         except Exception as exc:  # noqa: BLE001 - convert arbitrary handler failures into task state
             if lease_lost_event.is_set():
@@ -263,6 +267,7 @@ class WorkerRuntime:
                 return
             self._record_handler_failure(
                 task_id,
+                lease_generation,
                 exc,
                 cancellation_event=cancellation_event,
             )
@@ -273,6 +278,7 @@ class WorkerRuntime:
     def _heartbeat(
         self,
         task_id: UUID,
+        lease_generation: int,
         cancellation_event: Event,
         lease_lost_event: Event,
         stop_event: Event,
@@ -285,6 +291,7 @@ class WorkerRuntime:
                         task is None
                         or task.status != "executing"
                         or task.lease_owner != self.worker_id
+                        or task.lease_generation != lease_generation
                     ):
                         lease_lost_event.set()
                         cancellation_event.set()
@@ -297,6 +304,7 @@ class WorkerRuntime:
                         session,
                         task_id,
                         self.worker_id,
+                        lease_generation=lease_generation,
                         lease_seconds=self.lease_seconds,
                     )
                     session.commit()
@@ -309,13 +317,14 @@ class WorkerRuntime:
                 # A transient database error is retried on the next heartbeat.
                 logger.exception("Heartbeat failed for task %s", task_id)
 
-    def _fail_without_retry(self, task_id: UUID, code: str, message: str) -> None:
+    def _fail_without_retry(self, task_id: UUID, lease_generation: int, code: str, message: str) -> None:
         try:
             with self.session_factory() as session:
                 fail_task(
                     session,
                     task_id,
                     self.worker_id,
+                    lease_generation=lease_generation,
                     error_code=code,
                     error_message=message,
                     retryable=False,
@@ -327,6 +336,7 @@ class WorkerRuntime:
     def _record_handler_failure(
         self,
         task_id: UUID,
+        lease_generation: int,
         error: Exception,
         *,
         cancellation_event: Event,
@@ -345,6 +355,7 @@ class WorkerRuntime:
                     session,
                     task_id,
                     self.worker_id,
+                    lease_generation=lease_generation,
                     error_code=error_code,
                     error_message=error_message,
                     retryable=not isinstance(error, TaskCancelled),
