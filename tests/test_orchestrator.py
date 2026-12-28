@@ -177,3 +177,12 @@ def test_failed_prerequisite_terminally_fails_downstream_task(session):
     assert downstream.error_code == "dependency_failed"
     assert final.status == "failed"
     assert final.error_code == "dependency_failed"
+
+
+def test_objective_plan_replacement_is_rejected_until_reconciliation_exists(session):
+    objective = make_objective(session)
+    plan = plan_for(objective.id)
+    persist_execution_plan(session, plan, registry())
+
+    with pytest.raises(PlanningError, match="replacement is not yet supported"):
+        persist_execution_plan(session, plan, registry())
