@@ -14,7 +14,7 @@ Accepted plans are persisted transactionally as:
   mapping.
 - Durable task rows associated with the objective.
 - Directed prerequisite edges in `task_dependencies`.
-- One transactional outbox event per planned task.
+- A `task.planned` outbox event per task and one `objective.plan_accepted` event; planned events do not imply that blocked tasks are ready to execute.
 - Audit events for plan acceptance and every planned task.
 
 The first version deliberately supports one plan per objective. Replanning is
