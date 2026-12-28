@@ -87,8 +87,12 @@ class ExecutionPlan:
 
 
 def validate_execution_plan(plan: ExecutionPlan, registry: AgentRegistry) -> tuple[str, ...]:
+    if not isinstance(plan.objective_id, UUID):
+        raise PlanningError("objective_id must be a UUID")
     if not isinstance(plan.steps, (tuple, list)) or not plan.steps:
         raise PlanningError("An execution plan must contain at least one step")
+    if len(plan.steps) > 100:
+        raise PlanningError("An execution plan cannot contain more than 100 steps")
     if (
         not isinstance(plan.planner_id, str)
         or not plan.planner_id
@@ -119,9 +123,11 @@ def validate_execution_plan(plan: ExecutionPlan, registry: AgentRegistry) -> tup
         if not isinstance(step.payload, dict):
             raise PlanningError(f"Payload for step '{step.step_id}' must be an object")
         try:
-            json.dumps(step.payload, allow_nan=False)
+            encoded_payload = json.dumps(step.payload, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise PlanningError(f"Payload for step '{step.step_id}' is not valid JSON") from exc
+        if len(encoded_payload.encode("utf-8")) > 1_000_000:
+            raise PlanningError(f"Payload for step '{step.step_id}' exceeds the 1 MB limit")
         if not isinstance(step.depends_on, (tuple, list)) or any(
             not isinstance(item, str) for item in step.depends_on
         ):
