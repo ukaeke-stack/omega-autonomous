@@ -2,8 +2,12 @@
 
 ## Implemented foundation
 
-The orchestration service currently provides a deterministic, model-independent
-planning contract. A caller supplies an `ExecutionPlan`; the service validates
+The orchestration service now has an `Orchestrator` coordinator and an
+`ObjectivePlanner` protocol. The coordinator loads an objective, asks the
+planner to build a structured plan without holding a database transaction open,
+validates the returned objective identity, then atomically persists the graph.
+The current planning contract remains model-independent: a caller supplies an
+`ExecutionPlan`; the service validates
 it against an explicit `AgentRegistry`, checks that every task type is
 authorised for its selected agent, rejects malformed JSON payloads, validates
 all dependency references, and rejects cycles before persistence.
