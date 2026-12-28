@@ -30,8 +30,9 @@ registered in code.
 ## Delivery and execution semantics
 
 The worker currently claims tasks directly from PostgreSQL. The transactional
-outbox is persisted with task creation, but an outbox-to-broker dispatcher and
-consumer acknowledgement integration are not yet implemented.
+outbox is persisted with task creation. A transport-neutral dispatcher is
+implemented, but no broker adapter or consumer acknowledgement integration is
+configured by default.
 
 Task execution is at-least-once in failure scenarios. A worker can perform an
 external operation and then lose its lease or crash before recording completion.
@@ -65,11 +66,11 @@ Before enabling real agents or external actions, implement and test:
 
 1. Authenticated worker identities and least-privilege permissions.
 2. Provider-level idempotency or a durable action ledger/outbox for every external side effect; lease-generation fencing only protects task-state mutations.
-3. Outbox dispatcher and delivery acknowledgement/recovery.
+3. A concrete broker adapter and consumer acknowledgement/recovery contract; the current dispatcher is transport-neutral only.
 4. Per-task resource limits, execution timeout policy and bounded shutdown.
 5. Independent factual verification and task-type-specific validators.
 6. Integration tests for worker crashes, network partitions, duplicate
-   delivery and concurrent external-action attempts.
+delivery and concurrent external-action attempts.
 
 
 ## External action ledger
@@ -92,3 +93,24 @@ effects, and a local timeout cannot prove that the provider did not complete the
 operation. Unknown outcomes require provider-side lookup or human reconciliation
 before any retry. The action ledger is a safety primitive, not permission to
 enable arbitrary side-effecting handlers.
+
+
+## Outbox dispatcher
+
+`OutboxDispatcher` claims bounded batches from the transactional outbox, commits
+its lease before publisher I/O, and passes immutable event snapshots to an
+explicitly injected `EventPublisher`. Successful delivery is acknowledged only
+while the lease is still valid. Publisher failures are persisted as sanitized
+exception-class diagnostics and use bounded retry backoff.
+
+Delivery is at-least-once. A publish may succeed remotely while its local
+acknowledgement is lost, so every publisher and consumer must deduplicate using
+the stable `event_key`. Each dispatcher process uses a unique lease-owner token,
+and calls on one dispatcher instance are serialized to prevent an overlapping
+batch from reclaiming its own in-flight lease. These controls do not replace
+provider-side idempotency or the durable action ledger for external side effects.
+
+The dispatcher has no broker/provider adapter, credentials, or side-effecting
+transport configured by default. `run_forever` polls until its cooperative stop
+event is set; an unresponsive publisher can delay shutdown because transport
+timeouts remain the adapter's responsibility.
