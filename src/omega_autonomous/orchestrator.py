@@ -15,7 +15,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
-
 from omega_autonomous.models import AuditEventRecord, ObjectiveRecord, OutboxEventRecord, TaskRecord
 
 
@@ -301,7 +300,6 @@ def persist_execution_plan(
     )
     session.flush()
     return record
-
 
 
 class ObjectivePlanner(Protocol):
