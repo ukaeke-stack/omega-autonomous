@@ -6,9 +6,10 @@ commit or roll back, so task and audit/outbox writes can be made atomic.
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, not_, or_, select
+from sqlalchemy.orm import Session, aliased
 
+from omega_autonomous.dependency_models import TaskDependencyRecord
 from omega_autonomous.models import AuditEventRecord, TaskRecord
 from omega_autonomous.task_state import TaskStatus
 
@@ -73,11 +74,11 @@ def claim_tasks(
     lease_seconds: int = 60,
     now: datetime | None = None,
 ) -> list[TaskRecord]:
-    """Recover expired leases and atomically claim ready tasks.
+    """Recover expired leases and atomically claim dependency-ready tasks.
 
-    PostgreSQL workers use SELECT FOR UPDATE SKIP LOCKED to avoid claiming the
-    same task. These functions do not commit; transaction ownership stays with
-    the caller.
+    A dependent task is eligible only when every prerequisite is independently
+    verified. Failed/cancelled prerequisites terminally fail downstream tasks.
+    PostgreSQL uses SELECT FOR UPDATE SKIP LOCKED to avoid duplicate claims.
     """
     _validate_worker(worker_id)
     if not 1 <= limit <= 100:
@@ -140,6 +141,53 @@ def claim_tasks(
         task.updated_at = current
         _record_event(session, "task.deadline_exceeded", "task-queue", task)
 
+    while True:
+        prerequisite = aliased(TaskRecord)
+        blocked = session.scalars(
+            select(TaskRecord)
+            .join(
+                TaskDependencyRecord,
+                TaskDependencyRecord.dependent_task_id == TaskRecord.id,
+            )
+            .join(
+                prerequisite,
+                prerequisite.id == TaskDependencyRecord.prerequisite_task_id,
+            )
+            .where(
+                TaskRecord.status == TaskStatus.ACCEPTED.value,
+                prerequisite.status.in_(
+                    [TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]
+                ),
+            )
+            .with_for_update(skip_locked=True)
+        ).unique().all()
+        if not blocked:
+            break
+        for task in blocked:
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "dependency_failed"
+            task.error_message = "A prerequisite task failed or was cancelled"
+            task.updated_at = current
+            _record_event(
+                session,
+                "task.dependency_failed",
+                "task-queue",
+                task,
+            )
+        session.flush()
+
+    prerequisite = aliased(TaskRecord)
+    dependency_pending = exists(
+        select(TaskDependencyRecord.id)
+        .join(
+            prerequisite,
+            prerequisite.id == TaskDependencyRecord.prerequisite_task_id,
+        )
+        .where(
+            TaskDependencyRecord.dependent_task_id == TaskRecord.id,
+            prerequisite.status != TaskStatus.VERIFIED.value,
+        )
+    )
     ready = session.scalars(
         select(TaskRecord)
         .where(
@@ -147,6 +195,7 @@ def claim_tasks(
             TaskRecord.available_at <= current,
             or_(TaskRecord.deadline_at.is_(None), TaskRecord.deadline_at > current),
             TaskRecord.attempt_count < TaskRecord.max_attempts,
+            not_(dependency_pending),
         )
         .order_by(TaskRecord.created_at, TaskRecord.id)
         .limit(limit)

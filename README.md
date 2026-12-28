@@ -12,7 +12,7 @@ Autonomy is governed by independent policy enforcement. Agents cannot change sec
 
 ## Current status
 
-Phase 1 infrastructure has been merged to `main`: PostgreSQL persistence, API-key authentication, durable task records, leased task execution primitives, a transactional outbox, idempotent task submission, cancellation and PostgreSQL-backed CI. Phase 2 now includes an initial PostgreSQL worker runtime and structural independent verification. The worker executes only explicitly registered handlers; the default handler is a diagnostic smoke test, not an AI agent. Central orchestration, real specialist agents, outbox dispatch integration and the evolution engine remain subsequent implementation work. Do not treat the platform as production-ready until its database migrations, tests and security gates pass.
+Phase 1 infrastructure has been merged to `main`: PostgreSQL persistence, API-key authentication, durable task records, leased task execution primitives, a transactional outbox, idempotent task submission, cancellation and PostgreSQL-backed CI. Phase 2 now includes an initial PostgreSQL worker runtime and structural independent verification. The worker executes only explicitly registered handlers; the default handler is a diagnostic smoke test, not an AI agent. An initial validated planning service and dependency-gated task graph are now implemented. LLM-backed planning, operational specialist agents, production outbox consumers and the evolution engine remain subsequent implementation work. Do not treat the platform as production-ready until its database migrations, tests and security gates pass.
 
 ## Local development
 
@@ -32,6 +32,7 @@ The database migration must be applied before objective or task endpoints are us
 - [Security baseline](docs/SECURITY.md)
 - [Independent verification contract](docs/VERIFICATION.md)
 - [Worker runtime and execution limits](docs/WORKER_RUNTIME.md)
+- [Orchestrator and dependency-gated execution](docs/ORCHESTRATOR.md)
 
 
 ## Durable task execution
