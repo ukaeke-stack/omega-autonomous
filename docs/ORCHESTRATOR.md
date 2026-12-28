@@ -10,7 +10,7 @@ The current planning contract remains model-independent: a caller supplies an
 `ExecutionPlan`; the service validates
 it against an explicit `AgentRegistry`, checks that every task type is
 authorised for its selected agent, rejects malformed JSON payloads, validates
-all dependency references, and rejects cycles before persistence.
+all dependency references, rejects cycles, and applies a 100-step plan limit and 1 MB per-step JSON payload limit before persistence.
 
 Accepted plans are persisted transactionally as:
 
