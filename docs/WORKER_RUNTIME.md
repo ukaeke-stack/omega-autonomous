@@ -92,3 +92,12 @@ effects, and a local timeout cannot prove that the provider did not complete the
 operation. Unknown outcomes require provider-side lookup or human reconciliation
 before any retry. The action ledger is a safety primitive, not permission to
 enable arbitrary side-effecting handlers.
+
+
+## Outbox dispatch runtime
+
+The `OutboxDispatcher` leases a committed batch, passes immutable event envelopes to explicitly registered consumers, and marks an event `published` only after the consumer returns successfully. Consumer exceptions are recorded by exception class only (never raw exception text) and use bounded exponential retry. Events without a registered consumer are terminally failed instead of being silently acknowledged.
+
+Consumers must be idempotent by `event_key`. A consumer can commit its work and the dispatcher can crash before recording the acknowledgement; that event will be delivered again after lease recovery. This is at-least-once delivery, not exactly-once. Consumers should keep their deduplication record in the same transaction as their own side effect whenever possible. Keep consumer execution bounded by the configured lease duration; long-running work should be converted into a durable task rather than holding an outbox lease indefinitely.
+
+The dispatcher has no default consumer and intentionally cannot publish to an imaginary broker. Deployments must register concrete consumers in the application process. An empty registry will terminally fail unhandled event types rather than mark them delivered.
