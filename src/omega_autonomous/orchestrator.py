@@ -234,8 +234,8 @@ def persist_execution_plan(
             )
         session.add(
             OutboxEventRecord(
-                event_key=f"task.accepted:{task_id}",
-                event_type="task.accepted",
+                event_key=f"task.planned:{task_id}",
+                event_type="task.planned",
                 aggregate_type="task",
                 aggregate_id=str(task_id),
                 payload={
@@ -274,6 +274,20 @@ def persist_execution_plan(
                 "step_count": len(plan.steps),
                 "step_order": list(order),
             },
+        )
+    )
+    session.add(
+        OutboxEventRecord(
+            event_key=f"objective.plan_accepted:{objective.id}:{revision}",
+            event_type="objective.plan_accepted",
+            aggregate_type="objective",
+            aggregate_id=str(objective.id),
+            payload={
+                "objective_id": str(objective.id),
+                "plan_revision": revision,
+                "step_count": len(plan.steps),
+            },
+            status="pending",
         )
     )
     session.flush()
