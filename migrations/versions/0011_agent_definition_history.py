@@ -126,7 +126,7 @@ def upgrade() -> None:
             BEGIN
                 RAISE EXCEPTION 'agent definition history is append-only';
             END;
-            $;
+            $$;
             """
         )
         op.execute(
@@ -140,7 +140,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
-        op.execute("DROP TRIGGER IF EXISTS trg_agent_definition_versions_immutable ON agent_definition_versions")
+        op.execute(
+            "DROP TRIGGER IF EXISTS trg_agent_definition_versions_immutable "
+            "ON agent_definition_versions"
+        )
         op.execute("DROP FUNCTION IF EXISTS reject_agent_definition_version_mutation()")
     op.drop_index(
         "ix_agent_definition_versions_agent",
