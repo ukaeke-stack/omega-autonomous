@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class ObjectiveStatus(StrEnum):
     QUEUED = "queued"
+    PLANNED = "planned"
+    EXECUTING = "executing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class ObjectiveCreate(BaseModel):
