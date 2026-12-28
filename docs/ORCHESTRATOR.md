@@ -10,7 +10,7 @@ all dependency references, and rejects cycles before persistence.
 
 Accepted plans are persisted transactionally as:
 
-- An immutable `ObjectivePlanRecord` containing the validated plan and task-ID
+- An `ObjectivePlanRecord` snapshot containing the validated plan and task-ID
   mapping.
 - Durable task rows associated with the objective.
 - Directed prerequisite edges in `task_dependencies`.
