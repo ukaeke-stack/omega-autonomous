@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0010_outbox_lease_generation"
-down_revision = "0009_task_dependencies"
+revision = "0011_outbox_lease_generation"
+down_revision = "0010_persistent_agent_catalogue"
 branch_labels = None
 depends_on = None
 
