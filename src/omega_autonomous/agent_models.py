@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Index,
     Integer,
+    ForeignKey,
     String,
     Uuid,
     func,
@@ -50,4 +51,30 @@ class AgentDefinitionRecord(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AgentDefinitionVersionRecord(Base):
+    """Append-only snapshot of one persisted agent definition version."""
+
+    __tablename__ = "agent_definition_versions"
+    __table_args__ = (
+        CheckConstraint("version > 0", name="ck_agent_definition_version_history_positive"),
+        Index("ix_agent_definition_versions_agent", "agent_id", "version"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    agent_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("agent_definitions.agent_id", ondelete="RESTRICT"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    task_types: Mapped[list] = mapped_column(JSON, nullable=False)
+    max_concurrency: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
