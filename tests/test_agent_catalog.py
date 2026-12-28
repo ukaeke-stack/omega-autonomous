@@ -10,11 +10,12 @@ from omega_autonomous.agent_catalog import (
     AgentVersionConflict,
     get_agent,
     list_agents,
+    list_agent_versions,
     load_agent_registry,
     register_agent,
     update_agent,
 )
-from omega_autonomous.agent_models import AgentDefinitionRecord
+from omega_autonomous.agent_models import AgentDefinitionRecord, AgentDefinitionVersionRecord
 from omega_autonomous.models import AuditEventRecord, Base
 
 
@@ -181,3 +182,54 @@ def test_update_unknown_agent_is_rejected(session: Session) -> None:
             task_types=["research.collect"],
             actor_id="admin",
         )
+
+
+
+def test_definition_versions_preserve_complete_immutable_snapshots(session: Session) -> None:
+    registered = register(session)
+    original_snapshot = list_agent_versions(session, registered.agent_id)[0]
+
+    update_agent(
+        session,
+        registered.agent_id,
+        expected_version=1,
+        display_name="Research and Analysis Agent",
+        description="Updated scope.",
+        task_types=["research.collect", "research.analyse"],
+        enabled=True,
+        max_concurrency=4,
+        max_attempts=5,
+        actor_id="admin",
+    )
+
+    versions = list_agent_versions(session, registered.agent_id)
+    assert [item.version for item in versions] == [1, 2]
+    assert original_snapshot.display_name == "Research Agent"
+    assert original_snapshot.description == "Collects source-backed public information."
+    assert original_snapshot.enabled is False
+    assert original_snapshot.task_types == ["research.collect", "research.summarise"]
+    assert original_snapshot.max_concurrency == 1
+    assert original_snapshot.max_attempts == 3
+    assert original_snapshot.actor_id == "test-operator"
+    assert versions[1].display_name == "Research and Analysis Agent"
+    assert versions[1].enabled is True
+    assert versions[1].actor_id == "admin"
+
+
+def test_definition_version_history_is_scoped_to_agent(session: Session) -> None:
+    first = register(session)
+    register(
+        session,
+        agent_id="qa-agent",
+        display_name="Quality Agent",
+        task_types=["quality.check"],
+    )
+
+    assert [item.agent_id for item in list_agent_versions(session, first.agent_id)] == [
+        first.agent_id
+    ]
+    assert session.scalar(
+        select(AgentDefinitionVersionRecord).where(
+            AgentDefinitionVersionRecord.agent_id == "qa-agent"
+        )
+    ) is not None
