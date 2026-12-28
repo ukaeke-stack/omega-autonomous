@@ -11,12 +11,15 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
+from omega_autonomous.models import (
+    AuditEventRecord,
+    ObjectiveRecord,
+    OutboxEventRecord,
+    TaskRecord,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
-from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
-from omega_autonomous.models import AuditEventRecord, ObjectiveRecord, OutboxEventRecord, TaskRecord
-
 
 _STEP_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _TASK_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{0,99}$")
@@ -300,6 +303,7 @@ def persist_execution_plan(
     )
     session.flush()
     return record
+
 
 
 class ObjectivePlanner(Protocol):
