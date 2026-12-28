@@ -1,8 +1,9 @@
 """Store complete append-only snapshots of agent definitions."""
 
+from uuid import uuid4
+
 import sqlalchemy as sa
 from alembic import op
-from uuid import uuid4
 
 revision = "0011_agent_definition_history"
 down_revision = "0010_persistent_agent_catalogue"
@@ -50,7 +51,6 @@ def upgrade() -> None:
         "agent_definition_versions",
         ["agent_id", "version"],
     )
-
 
     bind = op.get_bind()
     definitions = sa.table(
@@ -122,7 +122,7 @@ def upgrade() -> None:
             CREATE FUNCTION reject_agent_definition_version_mutation()
             RETURNS trigger
             LANGUAGE plpgsql
-            AS $
+            AS $$
             BEGIN
                 RAISE EXCEPTION 'agent definition history is append-only';
             END;
