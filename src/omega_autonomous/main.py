@@ -6,6 +6,18 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, st
 from omega_autonomous.auth import require_api_key
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
+from omega_autonomous.models import (
+    AuditEventRecord,
+    ObjectiveRecord,
+    OutboxEventRecord,
+    TaskRecord,
+)
+from omega_autonomous.policy import evaluate_action
+from omega_autonomous.task_state import TaskStatus
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
 from omega_autonomous.domain import (
     ObjectiveCreate,
     ObjectiveRead,
@@ -16,14 +28,6 @@ from omega_autonomous.domain import (
     WorkerIdentityIssued,
     WorkerIdentityRead,
 )
-from omega_autonomous.models import (
-    AuditEventRecord,
-    ObjectiveRecord,
-    OutboxEventRecord,
-    TaskRecord,
-)
-from omega_autonomous.policy import evaluate_action
-from omega_autonomous.task_state import TaskStatus
 from omega_autonomous.worker_identity import (
     WorkerIdentityConflict,
     WorkerIdentityNotFound,
@@ -32,9 +36,6 @@ from omega_autonomous.worker_identity import (
     revoke_worker_identity,
     rotate_worker_token,
 )
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 app = FastAPI(title=settings.app_name, version="0.2.0")
 
@@ -128,17 +129,10 @@ def create_task(
 ) -> TaskRecord:
     """Persist a task and its dispatch event atomically."""
     if payload.deadline_at is not None:
-        if (
-            payload.deadline_at.tzinfo is None
-            or payload.deadline_at.utcoffset() is None
-        ):
-            raise HTTPException(
-                status_code=422, detail="deadline_at must include a timezone"
-            )
+        if payload.deadline_at.tzinfo is None or payload.deadline_at.utcoffset() is None:
+            raise HTTPException(status_code=422, detail="deadline_at must include a timezone")
         if payload.deadline_at <= datetime.now(UTC):
-            raise HTTPException(
-                status_code=422, detail="deadline_at must be in the future"
-            )
+            raise HTTPException(status_code=422, detail="deadline_at must be in the future")
 
     if idempotency_key:
         existing = db.scalar(
@@ -228,9 +222,7 @@ def cancel_task(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
 ) -> TaskRecord:
-    task = db.scalar(
-        select(TaskRecord).where(TaskRecord.id == task_id).with_for_update()
-    )
+    task = db.scalar(select(TaskRecord).where(TaskRecord.id == task_id).with_for_update())
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     if task.status == TaskStatus.ACCEPTED.value:
@@ -289,9 +281,7 @@ def create_worker_identity(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=409, detail="Worker identity already exists"
-        ) from exc
+        raise HTTPException(status_code=409, detail="Worker identity already exists") from exc
     return WorkerIdentityIssued(
         **WorkerIdentityRead.model_validate(record).model_dump(), token=token
     )
@@ -306,9 +296,7 @@ def create_worker_identity(
 def get_worker_identities(
     db: Annotated[Session, Depends(get_db)],
 ) -> list[WorkerIdentityRead]:
-    return [
-        WorkerIdentityRead.model_validate(item) for item in list_worker_identities(db)
-    ]
+    return [WorkerIdentityRead.model_validate(item) for item in list_worker_identities(db)]
 
 
 @app.post(
@@ -317,9 +305,7 @@ def get_worker_identities(
     tags=["workers"],
     dependencies=[Depends(require_api_key)],
 )
-def revoke_worker(
-    worker_id: str, db: Annotated[Session, Depends(get_db)]
-) -> WorkerIdentityRead:
+def revoke_worker(worker_id: str, db: Annotated[Session, Depends(get_db)]) -> WorkerIdentityRead:
     try:
         record = revoke_worker_identity(db, worker_id, actor_id="api-service")
         db.commit()

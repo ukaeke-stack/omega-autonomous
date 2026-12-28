@@ -16,6 +16,8 @@ from uuid import UUID
 
 from omega_autonomous.db import SessionLocal
 from omega_autonomous.models import TaskRecord
+from sqlalchemy.orm import Session
+
 from omega_autonomous.task_queue import (
     TaskQueueError,
     acknowledge_task_cancellation,
@@ -28,7 +30,6 @@ from omega_autonomous.worker_identity import (
     WorkerAuthenticationError,
     authenticate_worker,
 )
-from sqlalchemy.orm import Session
 
 logger = logging.getLogger("omega_autonomous.worker")
 
@@ -90,18 +91,13 @@ class TaskHandlerRegistry:
             not task_type
             or len(task_type) > 100
             or not task_type[0].islower()
-            or any(
-                not (char.islower() or char.isdigit() or char in "_.-")
-                for char in task_type
-            )
+            or any(not (char.islower() or char.isdigit() or char in "_.-") for char in task_type)
         ):
             raise ValueError(
                 "task_type must use lowercase letters, digits, dots, underscores or hyphens"
             )
         if task_type in self._handlers:
-            raise ValueError(
-                f"A handler is already registered for task type '{task_type}'"
-            )
+            raise ValueError(f"A handler is already registered for task type '{task_type}'")
         self._handlers[task_type] = handler
 
     def get(self, task_type: str) -> TaskHandler | None:
@@ -140,9 +136,7 @@ class WorkerRuntime:
         heartbeat_interval_seconds: float | None = None,
     ) -> None:
         if not worker_id or len(worker_id) > 64 or worker_id.strip() != worker_id:
-            raise ValueError(
-                "worker_id must contain 1-64 non-whitespace-padded characters"
-            )
+            raise ValueError("worker_id must contain 1-64 non-whitespace-padded characters")
         if not worker_token or len(worker_token) > 200:
             raise ValueError("worker_token must contain 1-200 characters")
         if not 1 <= concurrency <= 32:
@@ -153,9 +147,7 @@ class WorkerRuntime:
             raise ValueError("lease_seconds must be between 3 and 3600")
         heartbeat_interval = heartbeat_interval_seconds or lease_seconds / 3
         if not 0 < heartbeat_interval < lease_seconds:
-            raise ValueError(
-                "heartbeat interval must be positive and shorter than the lease"
-            )
+            raise ValueError("heartbeat interval must be positive and shorter than the lease")
 
         self.session_factory = session_factory
         self.worker_id = worker_id
@@ -207,9 +199,7 @@ class WorkerRuntime:
                     try:
                         future.result()
                     except Exception:
-                        logger.exception(
-                            "Worker execution thread terminated unexpectedly"
-                        )
+                        logger.exception("Worker execution thread terminated unexpectedly")
                     active.remove(future)
 
                 available = self.concurrency - len(active)
@@ -228,9 +218,7 @@ class WorkerRuntime:
                         logger.exception("Unable to claim tasks; polling will resume")
 
                     for task_id, lease_generation in claimed:
-                        active.add(
-                            executor.submit(self._execute, task_id, lease_generation)
-                        )
+                        active.add(executor.submit(self._execute, task_id, lease_generation))
 
                 if not claimed:
                     stop_event.wait(self.poll_interval_seconds)
@@ -253,9 +241,7 @@ class WorkerRuntime:
                     or task.lease_owner != self.worker_id
                     or task.lease_generation != lease_generation
                 ):
-                    logger.warning(
-                        "Task %s is no longer leased to this worker", task_id
-                    )
+                    logger.warning("Task %s is no longer leased to this worker", task_id)
                     return
                 task_type = task.task_type
                 payload = dict(task.payload)
@@ -308,9 +294,7 @@ class WorkerRuntime:
             if not isinstance(result, dict):
                 raise TypeError("Task handlers must return a JSON object")
             if lease_lost_event.is_set():
-                logger.warning(
-                    "Discarding result for task %s after losing its lease", task_id
-                )
+                logger.warning("Discarding result for task %s after losing its lease", task_id)
                 return
 
             with self.session_factory() as session:
@@ -334,9 +318,7 @@ class WorkerRuntime:
         except WorkerAuthenticationError:
             lease_lost_event.set()
             cancellation_event.set()
-            logger.warning(
-                "Worker %s was revoked while executing task %s", self.worker_id, task_id
-            )
+            logger.warning("Worker %s was revoked while executing task %s", self.worker_id, task_id)
             return
         except Exception as exc:  # noqa: BLE001 - convert arbitrary handler failures into task state
             if lease_lost_event.is_set():
@@ -374,9 +356,8 @@ class WorkerRuntime:
                         lease_lost_event.set()
                         cancellation_event.set()
                         return
-                    if (
-                        task.cancellation_requested_at is not None
-                        or _deadline_has_passed(task.deadline_at)
+                    if task.cancellation_requested_at is not None or _deadline_has_passed(
+                        task.deadline_at
                     ):
                         cancellation_event.set()
                     renew_lease(
@@ -390,9 +371,7 @@ class WorkerRuntime:
             except (TaskQueueError, WorkerAuthenticationError):
                 lease_lost_event.set()
                 cancellation_event.set()
-                logger.warning(
-                    "Worker %s lost lease for task %s", self.worker_id, task_id
-                )
+                logger.warning("Worker %s lost lease for task %s", self.worker_id, task_id)
                 return
             except Exception:
                 # A transient database error is retried on the next heartbeat.
@@ -457,9 +436,7 @@ class WorkerRuntime:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="OMEGA AUTONOMOUS background task worker"
-    )
+    parser = argparse.ArgumentParser(description="OMEGA AUTONOMOUS background task worker")
     parser.add_argument("--worker-id", default=os.environ.get("OMEGA_WORKER_ID"))
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument("--poll-interval", type=float, default=1.0)

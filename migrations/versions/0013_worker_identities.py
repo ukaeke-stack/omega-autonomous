@@ -31,9 +31,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("worker_id"),
     )
-    op.create_index(
-        "ix_worker_identities_revoked_at", "worker_identities", ["revoked_at"]
-    )
+    op.create_index("ix_worker_identities_revoked_at", "worker_identities", ["revoked_at"])
 
 
 def downgrade() -> None:

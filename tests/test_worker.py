@@ -4,6 +4,9 @@ from threading import Thread
 
 import pytest
 from omega_autonomous.models import AuditEventRecord, Base, TaskRecord
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+
 from omega_autonomous.worker import (
     TaskCancelled,
     TaskContext,
@@ -15,8 +18,6 @@ from omega_autonomous.worker_identity import (
     register_worker_identity,
     revoke_worker_identity,
 )
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture
@@ -100,9 +101,7 @@ def test_worker_executes_registered_handler_and_persists_result(
             "source": "test-handler",
         }
         event_types = session.scalars(
-            select(AuditEventRecord.event_type).where(
-                AuditEventRecord.resource_id == str(task.id)
-            )
+            select(AuditEventRecord.event_type).where(AuditEventRecord.resource_id == str(task.id))
         ).all()
         assert "task.claimed" in event_types
         assert "task.completed" in event_types
@@ -157,9 +156,7 @@ def test_worker_renews_lease_during_long_handler(session_factory) -> None:
         assert persisted is not None
         assert persisted.status == "completed"
         event_types = session.scalars(
-            select(AuditEventRecord.event_type).where(
-                AuditEventRecord.resource_id == str(task.id)
-            )
+            select(AuditEventRecord.event_type).where(AuditEventRecord.resource_id == str(task.id))
         ).all()
         assert "task.lease_renewed" in event_types
 

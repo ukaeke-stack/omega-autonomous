@@ -2,6 +2,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from omega_autonomous.models import AuditEventRecord, Base
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
 from omega_autonomous.worker_identity import (
     WorkerAuthenticationError,
     WorkerIdentityConflict,
@@ -12,8 +15,6 @@ from omega_autonomous.worker_identity import (
     revoke_worker_identity,
     rotate_worker_token,
 )
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
 
 
 @pytest.fixture
@@ -96,9 +97,7 @@ def test_worker_revocation_is_idempotent_and_audited(session):
         actor_id="operator",
     )
     now = datetime.now(UTC)
-    first = revoke_worker_identity(
-        session, "research-agent", actor_id="operator", now=now
-    )
+    first = revoke_worker_identity(session, "research-agent", actor_id="operator", now=now)
     second = revoke_worker_identity(
         session, "research-agent", actor_id="operator", now=now + timedelta(seconds=1)
     )
@@ -120,9 +119,7 @@ def test_token_rotation_invalidates_old_token_and_returns_new_secret_once(sessio
         max_concurrency=1,
         actor_id="operator",
     )
-    record, replacement = rotate_worker_token(
-        session, "research-agent", actor_id="operator"
-    )
+    record, replacement = rotate_worker_token(session, "research-agent", actor_id="operator")
     assert replacement != original
     assert authenticate_worker(session, "research-agent", replacement) is record
     with pytest.raises(WorkerAuthenticationError):

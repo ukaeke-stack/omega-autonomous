@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 from omega_autonomous.config import settings
 from omega_autonomous.db import get_db
-from omega_autonomous.main import app
 from omega_autonomous.models import (
     AuditEventRecord,
     Base,
@@ -13,14 +12,16 @@ from omega_autonomous.models import (
     TaskRecord,
 )
 from omega_autonomous.policy import PolicyDecision, evaluate_action
-from omega_autonomous.worker_identity import (
-    WorkerAuthenticationError,
-    authenticate_worker,
-)
 from pydantic import SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+
+from omega_autonomous.main import app
+from omega_autonomous.worker_identity import (
+    WorkerAuthenticationError,
+    authenticate_worker,
+)
 
 
 @pytest.fixture
@@ -86,9 +87,7 @@ def test_objective_creation_writes_audit_event_atomically(client: TestClient) ->
     db = next(db_generator)
     try:
         event = db.scalar(
-            select(AuditEventRecord).where(
-                AuditEventRecord.resource_id == response.json()["id"]
-            )
+            select(AuditEventRecord).where(AuditEventRecord.resource_id == response.json()["id"])
         )
         assert event is not None
         assert event.event_type == "objective.created"
@@ -174,14 +173,10 @@ def test_task_submission_is_idempotent_and_creates_outbox_atomically(
     try:
         task = db.get(TaskRecord, UUID(first.json()["id"]))
         outbox = db.scalars(
-            select(OutboxEventRecord).where(
-                OutboxEventRecord.aggregate_id == first.json()["id"]
-            )
+            select(OutboxEventRecord).where(OutboxEventRecord.aggregate_id == first.json()["id"])
         ).all()
         audit = db.scalars(
-            select(AuditEventRecord).where(
-                AuditEventRecord.resource_id == first.json()["id"]
-            )
+            select(AuditEventRecord).where(AuditEventRecord.resource_id == first.json()["id"])
         ).all()
         assert task is not None
         assert len(outbox) == 1
@@ -332,9 +327,7 @@ def test_worker_identity_rejects_invalid_scopes_and_duplicate_ids(
         "worker_id": "research-agent",
         "allowed_task_types": ["research.collect"],
     }
-    assert (
-        client.post("/v1/workers", headers=AUTH, json=valid_payload).status_code == 201
-    )
+    assert client.post("/v1/workers", headers=AUTH, json=valid_payload).status_code == 201
     duplicate = client.post("/v1/workers", headers=AUTH, json=valid_payload)
     assert duplicate.status_code == 409
 
@@ -361,9 +354,6 @@ def test_worker_token_rotation_invalidates_previous_token(client: TestClient) ->
     try:
         with pytest.raises(WorkerAuthenticationError):
             authenticate_worker(db, "rotation-agent", old_token)
-        assert (
-            authenticate_worker(db, "rotation-agent", new_token).worker_id
-            == "rotation-agent"
-        )
+        assert authenticate_worker(db, "rotation-agent", new_token).worker_id == "rotation-agent"
     finally:
         db_generator.close()

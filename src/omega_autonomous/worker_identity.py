@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 from omega_autonomous.models import AuditEventRecord
-from omega_autonomous.worker_models import WorkerIdentityRecord
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from omega_autonomous.worker_models import WorkerIdentityRecord
 
 _WORKER_ID = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _TASK_TYPE = re.compile(r"^[a-z][a-z0-9_.-]{0,99}$")
@@ -51,12 +52,9 @@ def register_worker_identity(
     if not allowed_task_types or len(allowed_task_types) > 100:
         raise ValueError("allowed_task_types must contain 1-100 task types")
     if len(set(allowed_task_types)) != len(allowed_task_types) or any(
-        not isinstance(item, str) or not _TASK_TYPE.fullmatch(item)
-        for item in allowed_task_types
+        not isinstance(item, str) or not _TASK_TYPE.fullmatch(item) for item in allowed_task_types
     ):
-        raise ValueError(
-            "allowed_task_types must be unique valid task type identifiers"
-        )
+        raise ValueError("allowed_task_types must be unique valid task type identifiers")
     if (
         isinstance(max_concurrency, bool)
         or not isinstance(max_concurrency, int)
@@ -110,9 +108,7 @@ def authenticate_worker(
         else None
     )
     candidate = (
-        _token_hash(token)
-        if isinstance(token, str) and 1 <= len(token) <= 200
-        else _DUMMY_HASH
+        _token_hash(token) if isinstance(token, str) and 1 <= len(token) <= 200 else _DUMMY_HASH
     )
     expected = record.token_hash if record is not None else _DUMMY_HASH
     matches = hmac.compare_digest(candidate, expected)
@@ -129,9 +125,7 @@ def authenticate_worker(
 def list_worker_identities(session: Session) -> list[WorkerIdentityRecord]:
     return list(
         session.scalars(
-            select(WorkerIdentityRecord).order_by(
-                WorkerIdentityRecord.created_at.desc()
-            )
+            select(WorkerIdentityRecord).order_by(WorkerIdentityRecord.created_at.desc())
         ).all()
     )
 

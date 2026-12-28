@@ -64,12 +64,8 @@ class WorkerIdentityCreate(BaseModel):
     @classmethod
     def validate_allowed_task_types(cls, values: list[str]) -> list[str]:
         pattern = re.compile(r"^[a-z][a-z0-9_.-]{0,99}$")
-        if len(set(values)) != len(values) or any(
-            not pattern.fullmatch(item) for item in values
-        ):
-            raise ValueError(
-                "allowed_task_types must be unique valid task type identifiers"
-            )
+        if len(set(values)) != len(values) or any(not pattern.fullmatch(item) for item in values):
+            raise ValueError("allowed_task_types must be unique valid task type identifiers")
         return values
 
 

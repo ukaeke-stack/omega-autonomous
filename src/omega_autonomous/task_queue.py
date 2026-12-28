@@ -28,9 +28,7 @@ def _now(value: datetime | None) -> datetime:
 
 def _validate_worker(worker_id: str) -> None:
     if not worker_id or len(worker_id) > 200 or worker_id.strip() != worker_id:
-        raise ValueError(
-            "worker_id must contain 1-200 non-whitespace-padded characters"
-        )
+        raise ValueError("worker_id must contain 1-200 non-whitespace-padded characters")
 
 
 def _validate_lease_generation(lease_generation: int) -> None:
@@ -101,9 +99,7 @@ def claim_tasks(
         TaskRecord.lease_expires_at <= current,
     )
     if allowed_task_types is not None:
-        expired_query = expired_query.where(
-            TaskRecord.task_type.in_(list(allowed_task_types))
-        )
+        expired_query = expired_query.where(TaskRecord.task_type.in_(list(allowed_task_types)))
     expired = session.scalars(expired_query.with_for_update(skip_locked=True)).all()
     for task in expired:
         if task.cancellation_requested_at is not None:
@@ -167,20 +163,12 @@ def claim_tasks(
             )
             .where(
                 TaskRecord.status == TaskStatus.ACCEPTED.value,
-                prerequisite.status.in_(
-                    [TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]
-                ),
+                prerequisite.status.in_([TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]),
             )
         )
         if allowed_task_types is not None:
-            blocked_query = blocked_query.where(
-                TaskRecord.task_type.in_(list(allowed_task_types))
-            )
-        blocked = (
-            session.scalars(blocked_query.with_for_update(skip_locked=True))
-            .unique()
-            .all()
-        )
+            blocked_query = blocked_query.where(TaskRecord.task_type.in_(list(allowed_task_types)))
+        blocked = session.scalars(blocked_query.with_for_update(skip_locked=True)).unique().all()
         if not blocked:
             break
         for task in blocked:
@@ -270,9 +258,7 @@ def renew_lease(
         .with_for_update()
     )
     if task is None:
-        raise TaskQueueError(
-            "Task lease is missing, expired, or owned by another worker"
-        )
+        raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
     task.lease_expires_at = current + timedelta(seconds=lease_seconds)
     task.updated_at = current
     _record_event(
@@ -310,13 +296,9 @@ def complete_task(
         .with_for_update()
     )
     if task is None:
-        raise TaskQueueError(
-            "Task lease is missing, expired, or owned by another worker"
-        )
+        raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
     if task.cancellation_requested_at is not None:
-        raise TaskQueueError(
-            "Task cancellation was requested; acknowledge cancellation instead"
-        )
+        raise TaskQueueError("Task cancellation was requested; acknowledge cancellation instead")
     if _deadline_passed(session, task.id, current):
         task.status = TaskStatus.FAILED.value
         task.error_code = "deadline_exceeded"
@@ -332,9 +314,7 @@ def complete_task(
     task.updated_at = current
     _record_event(
         session,
-        "task.completed"
-        if task.status == TaskStatus.COMPLETED.value
-        else "task.deadline_exceeded",
+        "task.completed" if task.status == TaskStatus.COMPLETED.value else "task.deadline_exceeded",
         f"worker:{worker_id}",
         task,
     )
@@ -413,9 +393,7 @@ def fail_task(
         .with_for_update()
     )
     if task is None:
-        raise TaskQueueError(
-            "Task lease is missing, expired, or owned by another worker"
-        )
+        raise TaskQueueError("Task lease is missing, expired, or owned by another worker")
 
     if task.cancellation_requested_at is not None:
         task.status = TaskStatus.CANCELLED.value
