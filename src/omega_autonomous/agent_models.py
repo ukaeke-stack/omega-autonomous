@@ -11,7 +11,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    ForeignKey,
     String,
     Uuid,
     UniqueConstraint,
