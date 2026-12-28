@@ -7,6 +7,8 @@ from sqlalchemy import create_engine, delete, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from omega_autonomous.agent_catalog import register_agent
+from omega_autonomous.agent_models import AgentDefinitionVersionRecord
 from omega_autonomous.models import AuditEventRecord, TaskRecord, VerificationRecord
 from omega_autonomous.task_queue import claim_tasks
 
@@ -124,5 +126,40 @@ def test_postgres_verification_records_reject_update_and_delete(postgres_engine)
         with pytest.raises(DBAPIError):
             session.execute(
                 delete(VerificationRecord).where(VerificationRecord.id == record_id)
+            )
+        session.rollback()
+
+
+
+def test_postgres_agent_definition_versions_reject_update_and_delete(postgres_engine) -> None:
+    agent_id = f"history-test-{uuid4().hex}"
+    with Session(postgres_engine) as session:
+        register_agent(
+            session,
+            agent_id=agent_id,
+            display_name="History Integration Agent",
+            task_types=["integration.history"],
+            actor_id="postgres-ci",
+        )
+        session.commit()
+        version_id = session.query(AgentDefinitionVersionRecord).filter_by(
+            agent_id=agent_id
+        ).one().id
+
+    with Session(postgres_engine) as session:
+        with pytest.raises(DBAPIError):
+            session.execute(
+                update(AgentDefinitionVersionRecord)
+                .where(AgentDefinitionVersionRecord.id == version_id)
+                .values(display_name="tampered")
+            )
+        session.rollback()
+
+    with Session(postgres_engine) as session:
+        with pytest.raises(DBAPIError):
+            session.execute(
+                delete(AgentDefinitionVersionRecord).where(
+                    AgentDefinitionVersionRecord.id == version_id
+                )
             )
         session.rollback()
