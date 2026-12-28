@@ -125,3 +125,18 @@ def test_dispatcher_rejects_invalid_runtime_limits(session_factory) -> None:
             publisher=publisher,
             poll_interval_seconds=0,
         )
+
+
+def test_dispatcher_instances_use_distinct_lease_owners(session_factory) -> None:
+    publisher = RecordingPublisher()
+    first = OutboxDispatcher(
+        session_factory, dispatcher_id="dispatcher-a", publisher=publisher
+    )
+    second = OutboxDispatcher(
+        session_factory, dispatcher_id="dispatcher-a", publisher=publisher
+    )
+
+    assert first.dispatcher_id == second.dispatcher_id
+    assert first.lease_owner != second.lease_owner
+    assert len(first.lease_owner) <= 200
+    assert len(second.lease_owner) <= 200

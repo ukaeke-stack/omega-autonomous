@@ -10,9 +10,9 @@ import logging
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
-from threading import Event
+from threading import Event, Lock
 from typing import Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
@@ -72,6 +72,9 @@ class OutboxDispatcher:
 
         self.session_factory = session_factory
         self.dispatcher_id = dispatcher_id
+        # A fresh owner token prevents a restarted process reusing an old lease identity.
+        self.lease_owner = f"{dispatcher_id[:150]}:{uuid4().hex}"
+        self._run_lock = Lock()
         self.publisher = publisher
         self.batch_size = batch_size
         self.poll_interval_seconds = poll_interval_seconds
@@ -83,7 +86,7 @@ class OutboxDispatcher:
         with self.session_factory() as session:
             events = claim_outbox_events(
                 session,
-                self.dispatcher_id,
+                self.lease_owner,
                 limit=limit,
                 lease_seconds=self.lease_seconds,
             )
@@ -102,7 +105,11 @@ class OutboxDispatcher:
             return messages
 
     def run_once(self, *, limit: int | None = None) -> int:
-        """Attempt one bounded batch and return the number of messages attempted."""
+        """Attempt one serialized bounded batch and return messages attempted."""
+        with self._run_lock:
+            return self._run_once(limit=limit)
+
+    def _run_once(self, *, limit: int | None = None) -> int:
         messages = self._claim(limit if limit is not None else self.batch_size)
         for message in messages:
             try:
@@ -115,7 +122,7 @@ class OutboxDispatcher:
                         fail_outbox_event(
                             session,
                             message.id,
-                            self.dispatcher_id,
+                            self.lease_owner,
                             error=safe_error,
                             base_backoff_seconds=self.base_backoff_seconds,
                             max_backoff_seconds=self.max_backoff_seconds,
@@ -126,7 +133,7 @@ class OutboxDispatcher:
             else:
                 try:
                     with self.session_factory() as session:
-                        mark_outbox_published(session, message.id, self.dispatcher_id)
+                        mark_outbox_published(session, message.id, self.lease_owner)
                         session.commit()
                 except OutboxError:
                     # The transport may have accepted the event. It can be redelivered;
