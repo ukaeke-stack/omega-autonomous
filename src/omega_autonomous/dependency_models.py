@@ -21,7 +21,7 @@ from omega_autonomous.models import Base
 
 
 class ObjectivePlanRecord(Base):
-    """Immutable revision of a validated objective execution plan."""
+    """Persisted revision snapshot of a validated objective execution plan."""
 
     __tablename__ = "objective_plans"
     __table_args__ = (
