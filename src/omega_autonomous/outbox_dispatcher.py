@@ -11,10 +11,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from threading import Event
+from threading import Event, Lock
 from types import MappingProxyType
 from typing import Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
@@ -97,8 +97,8 @@ class OutboxDispatcher:
         base_backoff_seconds: int = 5,
         max_backoff_seconds: int = 300,
     ) -> None:
-        if not dispatcher_id or len(dispatcher_id) > 200 or dispatcher_id.strip() != dispatcher_id:
-            raise ValueError("dispatcher_id must contain 1-200 non-whitespace-padded characters")
+        if not dispatcher_id or len(dispatcher_id) > 150 or dispatcher_id.strip() != dispatcher_id:
+            raise ValueError("dispatcher_id must contain 1-150 non-whitespace-padded characters")
         if not 1 <= batch_size <= 100:
             raise ValueError("batch_size must be between 1 and 100")
         if not 1 <= lease_seconds <= 3600:
@@ -107,11 +107,15 @@ class OutboxDispatcher:
             raise ValueError("backoff limits must be positive and maximum must be >= base")
         self.session_factory = session_factory
         self.dispatcher_id = dispatcher_id
+        # A process-unique token prevents a restarted process from reusing an old lease.
+        self.lease_owner = f"{dispatcher_id}:{uuid4().hex}"
         self.registry = registry
         self.batch_size = batch_size
         self.lease_seconds = lease_seconds
         self.base_backoff_seconds = base_backoff_seconds
         self.max_backoff_seconds = max_backoff_seconds
+        # Prevent concurrent calls from one instance reclaiming its own expired work.
+        self._dispatch_lock = Lock()
 
     @staticmethod
     def _freeze(value: object) -> object:
@@ -136,10 +140,14 @@ class OutboxDispatcher:
 
     def dispatch_once(self) -> DispatchBatchResult:
         """Claim a committed batch, invoke consumers, then acknowledge each result."""
+        with self._dispatch_lock:
+            return self._dispatch_once()
+
+    def _dispatch_once(self) -> DispatchBatchResult:
         with self.session_factory() as session:
             events = claim_outbox_events(
                 session,
-                self.dispatcher_id,
+                self.lease_owner,
                 limit=self.batch_size,
                 lease_seconds=self.lease_seconds,
             )
@@ -151,7 +159,7 @@ class OutboxDispatcher:
             try:
                 with self.session_factory() as session:
                     renew_outbox_lease(
-                        session, message.id, self.dispatcher_id, lease_seconds=self.lease_seconds
+                        session, message.id, self.lease_owner, lease_seconds=self.lease_seconds
                     )
                     session.commit()
             except OutboxError:
@@ -177,9 +185,7 @@ class OutboxDispatcher:
                 else:
                     try:
                         with self.session_factory() as session:
-                            mark_outbox_published(
-                                session, message.id, self.dispatcher_id
-                            )
+                            mark_outbox_published(session, message.id, self.lease_owner)
                             session.commit()
                         published += 1
                     except OutboxError:
@@ -194,7 +200,7 @@ class OutboxDispatcher:
                     event = fail_outbox_event(
                         session,
                         message.id,
-                        self.dispatcher_id,
+                        self.lease_owner,
                         error=error,
                         retryable=retryable,
                         base_backoff_seconds=self.base_backoff_seconds,

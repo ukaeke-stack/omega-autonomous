@@ -121,3 +121,14 @@ def test_dispatcher_validates_runtime_limits(session_factory):
             registry=OutboxConsumerRegistry(),
             batch_size=0,
         )
+
+
+def test_dispatcher_instances_use_unique_lease_owners(session_factory):
+    registry = OutboxConsumerRegistry()
+    first = dispatcher(session_factory, registry)
+    second = dispatcher(session_factory, registry)
+
+    assert first.dispatcher_id == second.dispatcher_id
+    assert first.lease_owner != second.lease_owner
+    assert len(first.lease_owner) <= 200
+    assert len(second.lease_owner) <= 200
