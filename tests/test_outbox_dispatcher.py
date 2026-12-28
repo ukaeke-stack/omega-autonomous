@@ -62,6 +62,9 @@ def test_consumer_success_is_acknowledged_only_after_return(session_factory):
     assert len(received) == 1
     assert isinstance(received[0], OutboxMessage)
     assert received[0].event_key == "task.accepted:task-123"
+    assert received[0].payload["task_id"] == "task-123"
+    with pytest.raises(TypeError):
+        received[0].payload["task_id"] = "tampered"
     with session_factory() as session:
         event = session.get(OutboxEventRecord, event_id)
         assert event.status == "published"
