@@ -221,3 +221,36 @@ def test_orchestrator_calls_planner_outside_persistence_and_commits_plan(tmp_pat
         ) == 3
     Base.metadata.drop_all(engine)
     engine.dispose()
+
+
+
+def test_plan_validation_bounds_step_count_and_payload_size(session):
+    objective = make_objective(session)
+    too_many = ExecutionPlan(
+        objective_id=objective.id,
+        steps=tuple(
+            PlanStep(
+                step_id=f"step-{index}",
+                agent_id="research-agent",
+                task_type="research.collect",
+                payload={},
+            )
+            for index in range(101)
+        ),
+    )
+    with pytest.raises(PlanningError, match="100 steps"):
+        validate_execution_plan(too_many, registry())
+
+    oversized = ExecutionPlan(
+        objective_id=objective.id,
+        steps=(
+            PlanStep(
+                step_id="large",
+                agent_id="research-agent",
+                task_type="research.collect",
+                payload={"blob": "x" * 1_000_001},
+            ),
+        ),
+    )
+    with pytest.raises(PlanningError, match="1 MB limit"):
+        validate_execution_plan(oversized, registry())
