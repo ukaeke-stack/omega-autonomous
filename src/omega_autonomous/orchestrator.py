@@ -8,11 +8,11 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from typing import Protocol
 
 from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
 from omega_autonomous.models import AuditEventRecord, ObjectiveRecord, OutboxEventRecord, TaskRecord
