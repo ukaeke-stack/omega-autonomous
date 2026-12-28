@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
 from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
+
 from omega_autonomous.models import AuditEventRecord, ObjectiveRecord, OutboxEventRecord, TaskRecord
 
 
