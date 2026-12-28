@@ -3,16 +3,24 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+from omega_autonomous.config import settings
+from omega_autonomous.db import get_db
+from omega_autonomous.main import app
+from omega_autonomous.models import (
+    AuditEventRecord,
+    Base,
+    OutboxEventRecord,
+    TaskRecord,
+)
+from omega_autonomous.policy import PolicyDecision, evaluate_action
+from omega_autonomous.worker_identity import (
+    WorkerAuthenticationError,
+    authenticate_worker,
+)
 from pydantic import SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-
-from omega_autonomous.config import settings
-from omega_autonomous.db import get_db
-from omega_autonomous.main import app
-from omega_autonomous.models import AuditEventRecord, Base, OutboxEventRecord, TaskRecord
-from omega_autonomous.policy import PolicyDecision, evaluate_action
 
 
 @pytest.fixture
@@ -141,16 +149,19 @@ def test_spending_is_disabled_by_default() -> None:
     assert evaluate_action("spending.purchase") is PolicyDecision.DENY
 
 
-
 def test_task_submission_is_idempotent_and_creates_outbox_atomically(
     client: TestClient,
 ) -> None:
     payload = {"task_type": "research", "payload": {"query": "official API docs"}}
     first = client.post(
-        "/v1/tasks", headers={**AUTH, "Idempotency-Key": "research-docs-001"}, json=payload
+        "/v1/tasks",
+        headers={**AUTH, "Idempotency-Key": "research-docs-001"},
+        json=payload,
     )
     duplicate = client.post(
-        "/v1/tasks", headers={**AUTH, "Idempotency-Key": "research-docs-001"}, json=payload
+        "/v1/tasks",
+        headers={**AUTH, "Idempotency-Key": "research-docs-001"},
+        json=payload,
     )
 
     assert first.status_code == 201
@@ -180,7 +191,9 @@ def test_task_submission_is_idempotent_and_creates_outbox_atomically(
         db_generator.close()
 
 
-def test_task_can_be_retrieved_and_cancelled_before_execution(client: TestClient) -> None:
+def test_task_can_be_retrieved_and_cancelled_before_execution(
+    client: TestClient,
+) -> None:
     created = client.post(
         "/v1/tasks",
         headers=AUTH,
@@ -201,8 +214,9 @@ def test_task_can_be_retrieved_and_cancelled_before_execution(client: TestClient
     assert repeated.status_code == 409
 
 
-
-def test_idempotency_key_cannot_be_reused_for_different_task(client: TestClient) -> None:
+def test_idempotency_key_cannot_be_reused_for_different_task(
+    client: TestClient,
+) -> None:
     headers = {**AUTH, "Idempotency-Key": "research-docs-002"}
     first = client.post(
         "/v1/tasks",
@@ -217,7 +231,6 @@ def test_idempotency_key_cannot_be_reused_for_different_task(client: TestClient)
 
     assert first.status_code == 201
     assert conflicting.status_code == 409
-
 
 
 def test_running_task_cancellation_is_a_cooperative_request(client: TestClient) -> None:
@@ -246,3 +259,111 @@ def test_running_task_cancellation_is_a_cooperative_request(client: TestClient) 
     assert cancelled.status_code == 202
     assert cancelled.json()["status"] == "executing"
     assert cancelled.json()["cancellation_requested_at"] is not None
+
+
+def test_worker_identity_issues_one_time_token_and_hides_it_from_listing(
+    client: TestClient,
+) -> None:
+    created = client.post(
+        "/v1/workers",
+        headers=AUTH,
+        json={
+            "worker_id": "research-agent",
+            "allowed_task_types": ["research.collect", "research.summarise"],
+            "max_concurrency": 3,
+        },
+    )
+    assert created.status_code == 201
+    body = created.json()
+    token = body["token"]
+    assert len(token) >= 40
+    assert body["worker_id"] == "research-agent"
+    assert "token_hash" not in body
+
+    listed = client.get("/v1/workers", headers=AUTH)
+    assert listed.status_code == 200
+    assert listed.json()[0]["worker_id"] == "research-agent"
+    assert "token" not in listed.json()[0]
+    assert "token_hash" not in listed.json()[0]
+
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
+    try:
+        identity = authenticate_worker(db, "research-agent", token)
+        assert identity.allowed_task_types == ["research.collect", "research.summarise"]
+        assert identity.last_authenticated_at is not None
+    finally:
+        db_generator.close()
+
+    revoked = client.post("/v1/workers/research-agent/revoke", headers=AUTH)
+    assert revoked.status_code == 200
+    assert revoked.json()["revoked_at"] is not None
+
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
+    try:
+        with pytest.raises(WorkerAuthenticationError):
+            authenticate_worker(db, "research-agent", token)
+    finally:
+        db_generator.close()
+
+
+def test_worker_identity_management_requires_admin_api_key(client: TestClient) -> None:
+    response = client.post(
+        "/v1/workers",
+        json={
+            "worker_id": "research-agent",
+            "allowed_task_types": ["research.collect"],
+        },
+    )
+    assert response.status_code == 401
+
+
+def test_worker_identity_rejects_invalid_scopes_and_duplicate_ids(
+    client: TestClient,
+) -> None:
+    invalid = client.post(
+        "/v1/workers",
+        headers=AUTH,
+        json={"worker_id": "research-agent", "allowed_task_types": ["Research.All"]},
+    )
+    assert invalid.status_code == 422
+    valid_payload = {
+        "worker_id": "research-agent",
+        "allowed_task_types": ["research.collect"],
+    }
+    assert (
+        client.post("/v1/workers", headers=AUTH, json=valid_payload).status_code == 201
+    )
+    duplicate = client.post("/v1/workers", headers=AUTH, json=valid_payload)
+    assert duplicate.status_code == 409
+
+
+def test_revoking_unknown_worker_returns_not_found(client: TestClient) -> None:
+    response = client.post("/v1/workers/unknown-worker/revoke", headers=AUTH)
+    assert response.status_code == 404
+
+
+def test_worker_token_rotation_invalidates_previous_token(client: TestClient) -> None:
+    payload = {
+        "worker_id": "rotation-agent",
+        "allowed_task_types": ["research.collect"],
+    }
+    created = client.post("/v1/workers", headers=AUTH, json=payload)
+    assert created.status_code == 201
+    old_token = created.json()["token"]
+    rotated = client.post("/v1/workers/rotation-agent/rotate-token", headers=AUTH)
+    assert rotated.status_code == 200
+    new_token = rotated.json()["token"]
+    assert new_token != old_token
+    db_generator = app.dependency_overrides[get_db]()
+    db = next(db_generator)
+    try:
+        with pytest.raises(WorkerAuthenticationError):
+            authenticate_worker(db, "rotation-agent", old_token)
+        assert (
+            authenticate_worker(db, "rotation-agent", new_token).worker_id
+            == "rotation-agent"
+        )
+    finally:
+        db_generator.close()

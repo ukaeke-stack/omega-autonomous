@@ -51,3 +51,15 @@ principals or RBAC. It must remain an internal service primitive until separate
 worker/verifier identities and least-privilege permissions are implemented.
 Its initial checks are structural; they do not independently establish factual
 accuracy or source authenticity.
+
+
+## Worker credentials and task scopes
+
+- Provision a distinct worker identity through the admin-authenticated `/v1/workers` endpoint. The generated token is returned once; only its SHA-256 hash is stored.
+- Give each worker the smallest `allowed_task_types` set and `max_concurrency` required for its role. Worker claims are filtered by that stored scope, not by a worker-supplied claim.
+- Inject `OMEGA_WORKER_ID` and `OMEGA_WORKER_TOKEN` through the deployment secret manager. Never put tokens in command-line arguments, source control, task payloads, audit details or logs.
+- Worker authentication is checked at claim, execution start, heartbeat and task completion/failure. Revocation stops further claims and causes in-flight work to lose its lease; the task remains recoverable after lease expiry.
+- The current admin API key is still a shared administrator credential. Per-human administrator identities and database-level role separation remain future work.
+
+- Rotate a lost or exposed active worker token through `POST /v1/workers/{worker_id}/rotate-token`; the previous token is invalidated immediately. A revoked identity cannot be reactivated.
+- Register a separate worker identity per worker process. The stored concurrency limit is enforced per process; it is not a distributed quota across multiple processes sharing one credential.
