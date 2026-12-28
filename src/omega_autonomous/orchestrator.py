@@ -14,7 +14,10 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from omega_autonomous.dependency_models import ObjectivePlanRecord, TaskDependencyRecord
+from omega_autonomous.dependency_models import (
+    ObjectivePlanRecord,
+    TaskDependencyRecord,
+)
 from omega_autonomous.models import (
     AuditEventRecord,
     ObjectiveRecord,
