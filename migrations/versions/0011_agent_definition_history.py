@@ -2,6 +2,7 @@
 
 import sqlalchemy as sa
 from alembic import op
+from uuid import uuid4
 
 revision = "0011_agent_definition_history"
 down_revision = "0010_persistent_agent_catalogue"
@@ -50,6 +51,71 @@ def upgrade() -> None:
         ["agent_id", "version"],
     )
 
+
+    bind = op.get_bind()
+    definitions = sa.table(
+        "agent_definitions",
+        sa.column("agent_id", sa.String),
+        sa.column("version", sa.Integer),
+        sa.column("display_name", sa.String),
+        sa.column("description", sa.String),
+        sa.column("enabled", sa.Boolean),
+        sa.column("task_types", sa.JSON),
+        sa.column("max_concurrency", sa.Integer),
+        sa.column("max_attempts", sa.Integer),
+        sa.column("updated_at", sa.DateTime(timezone=True)),
+    )
+    audit_events = sa.table(
+        "audit_events",
+        sa.column("actor", sa.String),
+        sa.column("event_type", sa.String),
+        sa.column("resource_type", sa.String),
+        sa.column("resource_id", sa.String),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+    )
+    history = sa.table(
+        "agent_definition_versions",
+        sa.column("id", sa.Uuid()),
+        sa.column("agent_id", sa.String),
+        sa.column("version", sa.Integer),
+        sa.column("display_name", sa.String),
+        sa.column("description", sa.String),
+        sa.column("enabled", sa.Boolean),
+        sa.column("task_types", sa.JSON),
+        sa.column("max_concurrency", sa.Integer),
+        sa.column("max_attempts", sa.Integer),
+        sa.column("actor_id", sa.String),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+    )
+    for definition in bind.execute(sa.select(definitions)).mappings():
+        actor = bind.execute(
+            sa.select(audit_events.c.actor)
+            .where(
+                audit_events.c.resource_type == "agent",
+                audit_events.c.resource_id == definition["agent_id"],
+                audit_events.c.event_type.in_(["agent.registered", "agent.definition_updated"]),
+            )
+            .order_by(audit_events.c.created_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        actor_id = actor.removeprefix("operator:") if actor else "migration"
+        op.bulk_insert(
+            history,
+            [{
+                "id": uuid4(),
+                "agent_id": definition["agent_id"],
+                "version": definition["version"],
+                "display_name": definition["display_name"],
+                "description": definition["description"],
+                "enabled": definition["enabled"],
+                "task_types": definition["task_types"],
+                "max_concurrency": definition["max_concurrency"],
+                "max_attempts": definition["max_attempts"],
+                "actor_id": actor_id,
+                "created_at": definition["updated_at"],
+            }],
+        )
+
     if op.get_bind().dialect.name == "postgresql":
         op.execute(
             """
@@ -60,7 +126,7 @@ def upgrade() -> None:
             BEGIN
                 RAISE EXCEPTION 'agent definition history is append-only';
             END;
-            $
+            $;
             """
         )
         op.execute(
