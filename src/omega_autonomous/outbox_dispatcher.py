@@ -9,9 +9,10 @@ the consumer returns successfully.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import Event
+from types import MappingProxyType
 from typing import Protocol
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from omega_autonomous.outbox import (
     claim_outbox_events,
     fail_outbox_event,
     mark_outbox_published,
+    renew_outbox_lease,
 )
 
 logger = logging.getLogger("omega_autonomous.outbox_dispatcher")
@@ -37,7 +39,7 @@ class OutboxMessage:
     event_type: str
     aggregate_type: str
     aggregate_id: str
-    payload: dict
+    payload: Mapping[str, object]
     attempt: int
 
 
@@ -112,6 +114,14 @@ class OutboxDispatcher:
         self.max_backoff_seconds = max_backoff_seconds
 
     @staticmethod
+    def _freeze(value: object) -> object:
+        if isinstance(value, dict):
+            return MappingProxyType({key: OutboxDispatcher._freeze(item) for key, item in value.items()})
+        if isinstance(value, list):
+            return tuple(OutboxDispatcher._freeze(item) for item in value)
+        return value
+
+    @staticmethod
     def _message(event: OutboxEventRecord) -> OutboxMessage:
         return OutboxMessage(
             id=event.id,
@@ -119,7 +129,7 @@ class OutboxDispatcher:
             event_type=event.event_type,
             aggregate_type=event.aggregate_type,
             aggregate_id=event.aggregate_id,
-            payload=dict(event.payload),
+            payload=OutboxDispatcher._freeze(event.payload),
             attempt=event.attempt_count,
         )
 
@@ -137,6 +147,17 @@ class OutboxDispatcher:
 
         published = retried = failed = lease_lost = 0
         for message in messages:
+            try:
+                with self.session_factory() as session:
+                    renew_outbox_lease(
+                        session, message.id, self.dispatcher_id, lease_seconds=self.lease_seconds
+                    )
+                    session.commit()
+            except OutboxError:
+                lease_lost += 1
+                logger.warning("Outbox lease expired before delivery: %s", message.event_key)
+                continue
+
             consumer = self.registry.get(message.event_type)
             if consumer is None:
                 error = "consumer_not_registered"
