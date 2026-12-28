@@ -7,7 +7,6 @@ import re
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Mapping
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -29,7 +28,6 @@ class PlanningError(ValueError):
 class AgentDefinition:
     agent_id: str
     task_types: frozenset[str]
-    max_concurrency: int = 1
     enabled: bool = True
 
 
@@ -48,8 +46,6 @@ class AgentRegistry:
             raise PlanningError(f"Agent '{agent.agent_id}' is already registered")
         if not agent.task_types or any(not _TASK_TYPE.fullmatch(item) for item in agent.task_types):
             raise PlanningError("Agents must declare one or more valid task types")
-        if not 1 <= agent.max_concurrency <= 32:
-            raise PlanningError("Agent concurrency must be between 1 and 32")
         self._agents[agent.agent_id] = agent
 
     def get(self, agent_id: str) -> AgentDefinition | None:
