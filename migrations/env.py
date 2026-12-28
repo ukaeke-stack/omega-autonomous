@@ -3,6 +3,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from omega_autonomous import dependency_models  # noqa: F401
 from omega_autonomous.config import settings
 from omega_autonomous.models import Base
 
