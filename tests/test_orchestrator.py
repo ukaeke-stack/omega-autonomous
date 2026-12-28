@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -148,7 +148,7 @@ def test_downstream_task_waits_for_independent_verification(session):
 
     first_batch = claim_tasks(session, "worker-a", limit=10, now=now)
     assert [str(task.id) for task in first_batch] == [task_ids["collect"]]
-    first = session.get(TaskRecord, task_ids["collect"])
+    first = session.get(TaskRecord, UUID(task_ids["collect"]))
     first.status = "completed"
     session.flush()
 
@@ -165,15 +165,16 @@ def test_failed_prerequisite_terminally_fails_downstream_task(session):
     objective = make_objective(session)
     record = persist_execution_plan(session, plan_for(objective.id), registry())
     task_ids = {item["step_id"]: item["task_id"] for item in record.plan["steps"]}
-    first = session.get(TaskRecord, task_ids["collect"])
+    first = session.get(TaskRecord, UUID(task_ids["collect"]))
     first.status = "failed"
     session.flush()
 
     claimed = claim_tasks(session, "worker-a", limit=10)
 
     assert claimed == []
-    downstream = session.get(TaskRecord, task_ids["summarise"])
-    final = session.get(TaskRecord, task_ids["quality"])
+    downstream = session.get(TaskRecord, UUID(task_ids["summarise"]))
+    final = session.get(TaskRecord, UUID(task_ids["quality"]))
     assert downstream.status == "failed"
     assert downstream.error_code == "dependency_failed"
-    assert final.status == "accepted"
+    assert final.status == "failed"
+    assert final.error_code == "dependency_failed"
