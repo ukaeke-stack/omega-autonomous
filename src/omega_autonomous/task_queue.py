@@ -141,36 +141,40 @@ def claim_tasks(
         task.updated_at = current
         _record_event(session, "task.deadline_exceeded", "task-queue", task)
 
-    prerequisite = aliased(TaskRecord)
-    blocked = session.scalars(
-        select(TaskRecord)
-        .join(
-            TaskDependencyRecord,
-            TaskDependencyRecord.dependent_task_id == TaskRecord.id,
-        )
-        .join(
-            prerequisite,
-            prerequisite.id == TaskDependencyRecord.prerequisite_task_id,
-        )
-        .where(
-            TaskRecord.status == TaskStatus.ACCEPTED.value,
-            prerequisite.status.in_(
-                [TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]
-            ),
-        )
-        .with_for_update(skip_locked=True)
-    ).unique().all()
-    for task in blocked:
-        task.status = TaskStatus.FAILED.value
-        task.error_code = "dependency_failed"
-        task.error_message = "A prerequisite task failed or was cancelled"
-        task.updated_at = current
-        _record_event(
-            session,
-            "task.dependency_failed",
-            "task-queue",
-            task,
-        )
+    while True:
+        prerequisite = aliased(TaskRecord)
+        blocked = session.scalars(
+            select(TaskRecord)
+            .join(
+                TaskDependencyRecord,
+                TaskDependencyRecord.dependent_task_id == TaskRecord.id,
+            )
+            .join(
+                prerequisite,
+                prerequisite.id == TaskDependencyRecord.prerequisite_task_id,
+            )
+            .where(
+                TaskRecord.status == TaskStatus.ACCEPTED.value,
+                prerequisite.status.in_(
+                    [TaskStatus.FAILED.value, TaskStatus.CANCELLED.value]
+                ),
+            )
+            .with_for_update(skip_locked=True)
+        ).unique().all()
+        if not blocked:
+            break
+        for task in blocked:
+            task.status = TaskStatus.FAILED.value
+            task.error_code = "dependency_failed"
+            task.error_message = "A prerequisite task failed or was cancelled"
+            task.updated_at = current
+            _record_event(
+                session,
+                "task.dependency_failed",
+                "task-queue",
+                task,
+            )
+        session.flush()
 
     prerequisite = aliased(TaskRecord)
     dependency_pending = exists(
