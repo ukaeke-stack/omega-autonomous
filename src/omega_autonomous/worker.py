@@ -108,8 +108,13 @@ def _diagnostic_echo(context: TaskContext) -> dict:
 
 
 def default_registry() -> TaskHandlerRegistry:
+    # Import lazily to avoid a worker/handler import cycle. Browser observation
+    # remains a separate, explicitly registered read-only task capability.
+    from omega_autonomous.obscura_browser import observe_public_page
+
     registry = TaskHandlerRegistry()
     registry.register("diagnostic.echo", _diagnostic_echo)
+    registry.register("obscura.observe", observe_public_page)
     return registry
 
 

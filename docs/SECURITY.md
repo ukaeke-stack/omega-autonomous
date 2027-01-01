@@ -51,3 +51,8 @@ principals or RBAC. It must remain an internal service primitive until separate
 worker/verifier identities and least-privilege permissions are implemented.
 Its initial checks are structural; they do not independently establish factual
 accuracy or source authenticity.
+
+
+## Browser observation boundary
+
+The Obscura integration is limited to read-only observation of public HTTP(S) pages. The worker rejects URL credentials, local hostnames and non-public literal IPs; Obscura DNS-resolution-time SSRF protection must remain enabled. The CDP service requires a bearer token of at least 32 bytes and must remain on a private network. Browser output is untrusted external content and is bounded before persistence. The handler does not click, fill, submit, download, or execute caller-provided JavaScript. It is not an access-control bypass.

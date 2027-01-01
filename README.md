@@ -49,3 +49,8 @@ worker-reported completion is recorded as `completed`; only a separate
 independent verifier may later mark it `verified`.
 
 The current task API supports idempotent submission, status retrieval and cancellation. The outbox persists dispatch events atomically with task creation and provides leased claiming, retries and delivery acknowledgement. Outbox delivery is at-least-once: dispatch consumers must deduplicate using `event_key`. The initial worker runtime is implemented and documented in [Worker Runtime](docs/WORKER_RUNTIME.md). It polls PostgreSQL directly and currently runs only explicitly registered handlers; the default handler is diagnostic-only. An outbox dispatcher, external broker integration, authenticated worker identities, fencing/idempotency for external actions, real specialist agents and domain-specific factual validators remain outstanding.
+
+
+## Read-only browser observation
+
+OMEGA can delegate public-page observation to the separately deployed [Obscura browser engine](https://github.com/h4ckf0r0day/obscura). The `obscura.observe` worker task uses authenticated CDP, rejects local/private URL targets, enforces navigation and output limits, and returns bounded page text only. It does not automate logins, click controls, submit forms, or execute caller-supplied scripts. See [Obscura integration and deployment](docs/OBSCURA_INTEGRATION.md) for the private-service setup and required environment variables.
