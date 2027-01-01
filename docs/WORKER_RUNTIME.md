@@ -103,3 +103,8 @@ Each dispatcher instance uses a process-unique lease-owner token rather than the
 Consumers must be idempotent by `event_key`. A consumer can commit its work and the dispatcher can crash before recording the acknowledgement; that event will be delivered again after lease recovery. This is at-least-once delivery, not exactly-once. Consumers should keep their deduplication record in the same transaction as their own side effect whenever possible. Keep consumer execution bounded by the configured lease duration; long-running work should be converted into a durable task rather than holding an outbox lease indefinitely.
 
 The dispatcher has no default consumer and intentionally cannot publish to an imaginary broker. Deployments must register concrete consumers in the application process. An empty registry will terminally fail unhandled event types rather than mark them delivered.
+
+
+## Obscura public-page observation handler
+
+The default registry includes `obscura.observe`, a read-only handler that connects to a separately deployed Obscura CDP service. Configure `OBSCURA_CDP_URL` and `OBSCURA_CDP_TOKEN` on the worker. The task payload accepts only a public HTTP(S) `url`; output text and navigation time are capped. The browser service must stay private and retain Obscura SSRF protections. See [Obscura integration](OBSCURA_INTEGRATION.md).
